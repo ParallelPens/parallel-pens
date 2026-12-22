@@ -43,7 +43,8 @@ type Run struct {
 	Delegated           bool   `json:"trusted_full_access,omitempty"`
 	DesktopSession      string `json:"desktop_session,omitempty"`
 	Created             time.Time
-	Evidence            Evidence `json:"-"`
+	Evidence            Evidence          `json:"-"`
+	Skipped             map[string]string `json:"skipped,omitempty"`
 	Auto                map[string]Choice
 	Draft               *Submission
 	Stages              map[string]*Round
@@ -56,11 +57,11 @@ func prepare(c Command, in Input) (*Run, error) {
 	if d.mode == accessBlocked || (d.session != "" && c.Host != "antigravity") {
 		return nil, errBlocked
 	}
-	packet, err := prepareEvidence(&c, in)
+	packet, skipped, err := collectEvidence(&c, in)
 	if err != nil {
 		return nil, err
 	}
-	r := &Run{Delegated: d.mode == delegated, DesktopSession: d.session, Command: c, Created: now(), ID: token(), Hash: hash([]byte(packet)), Packet: packet, Auto: in.Auto, Stages: map[string]*Round{}}
+	r := &Run{Delegated: d.mode == delegated, DesktopSession: d.session, Command: c, Created: now(), ID: token(), Hash: hash([]byte(packet)), Packet: packet, Skipped: skipped, Auto: in.Auto, Stages: map[string]*Round{}}
 	if err = decode([]byte(packet), &r.Evidence); err != nil {
 		return nil, err
 	}
@@ -75,7 +76,11 @@ func prepare(c Command, in Input) (*Run, error) {
 	return r, r.save()
 }
 func (r *Run) summary() Object {
-	return Object{"run": r.ID, "trusted_full_access": r.Delegated, "peers": r.Peers, "scope": scope(r.Packet), "packet_sha256": r.Hash, "guidance": r.Guidance}
+	out := Object{"run": r.ID, "trusted_full_access": r.Delegated, "peers": r.Peers, "scope": scope(r.Packet), "packet_sha256": r.Hash, "guidance": r.Guidance}
+	if len(r.Skipped) > 0 {
+		out["skipped"] = r.Skipped
+	}
+	return out
 }
 func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 	if !slices.Contains([]string{"first", "prefetch", "discuss", "rank", "score"}, stage) {

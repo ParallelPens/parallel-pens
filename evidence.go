@@ -240,44 +240,52 @@ func (e Evidence) packet() string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 func prepareEvidence(c *Command, in Input) (string, error) {
+	packet, _, err := collectEvidence(c, in)
+	return packet, err
+}
+
+// Also return source files that were left out, with the reason for each.
+func collectEvidence(c *Command, in Input) (string, map[string]string, error) {
 	if !nonempty(in.Brief) || in.Artifact != nil && !nonempty(*in.Artifact) {
-		return "", errors.New("missing brief or empty artifact")
+		return "", nil, errors.New("missing brief or empty artifact")
 	}
 	if c.Mode == "plan" && (in.Artifact != nil || in.Files != nil || in.Checks != nil) {
-		return "", errors.New("planning accepts sanitized text only")
+		return "", nil, errors.New("planning accepts sanitized text only")
 	}
 	if c.Mode == "review" && in.Artifact == nil && len(in.Files) == 0 {
-		return "", errors.New("review needs an artifact or explicit files")
+		return "", nil, errors.New("review needs an artifact or explicit files")
 	}
 	if len(in.Files) == 0 && (in.Base != "" || in.Dirs != nil) {
-		return "", errors.New("files required for Git scope")
+		return "", nil, errors.New("files required for Git scope")
 	}
 	if err := checks(in.Checks); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if c.has("table") && !validRubric(in.Rubric) || !c.has("table") && in.Rubric != nil {
-		return "", errors.New("table requires positive weights totaling 100")
+		return "", nil, errors.New("table requires positive weights totaling 100")
 	}
 	if len(in.Auto) > 0 && !c.has("auto") {
-		return "", errors.New("auto choices require auto")
+		return "", nil, errors.New("auto choices require auto")
 	}
 	if err := screen(in); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	e := Evidence{Brief: in.Brief, Checks: in.Checks, Rubric: in.Rubric, Artifact: in.Artifact}
+	var skipped map[string]string
 	if in.Files != nil {
-		if err := snapshot(&e, in); err != nil {
-			return "", err
+		var err error
+		if skipped, err = snapshot(&e, in); err != nil {
+			return "", nil, err
 		}
 	}
 	packet := e.packet()
 	if len(packet) > limit {
-		return "", fmt.Errorf("packet exceeds %d bytes", limit)
+		return "", nil, fmt.Errorf("packet exceeds %d bytes", limit)
 	}
 	if err := screen(e); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return packet, nil
+	return packet, skipped, nil
 }
 func scope(packet string) Object {
 	var e Evidence
