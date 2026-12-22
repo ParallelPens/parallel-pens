@@ -11,7 +11,7 @@ go test -count=1 ./...
 go test -race -count=1 ./...
 ```
 
-Use Go 1.25 or later. CI builds a disposable signed native ZIP on macOS, Linux and Windows for arm64 and amd64, verifies it and runs the extracted executable with local fixtures. Race checks run on macOS and Linux. See the [verification guide](docs/go-guide.md#verification-for-contributors). Open a draft PR for early CI. Each new revision replaces any unfinished run for that PR. Merging into `main` does not repeat the suite. Pushing a release tag matching `v*` still runs it.
+Use Go 1.25 or later. The `toolchain` line in `go.mod` sets the patched version that CI and newer Go commands use. CI builds a disposable signed native ZIP on macOS, Linux and Windows for arm64 and amd64, verifies it and runs the extracted executable with local fixtures. Race checks run on macOS and Linux. See the [verification guide](docs/go-guide.md#verification-for-contributors). Open a draft PR for early CI. Each new revision replaces any unfinished run for that PR. Merging into `main` does not repeat the suite. Pushing a release tag matching `v*` still runs it.
 
 Merging into `main` requires an up-to-date PR and a passing `tests` check. No human approval is required.
 
