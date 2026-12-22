@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -42,7 +44,9 @@ func specs(mode string) map[string]map[string]int {
 }
 func toolList(mode string) []Object {
 	tools := []Object{}
-	for name, fields := range specs(mode) {
+	fieldsByName := specs(mode)
+	for _, name := range slices.Sorted(maps.Keys(fieldsByName)) {
+		fields := fieldsByName[name]
 		var required []string
 		props := Object{}
 		for k, n := range fields {
@@ -71,6 +75,21 @@ func (s *server) close(ticket string) error {
 		return finishRun(p.ID)
 	}
 	return nil
+}
+func (p pending) lapsed() bool { return !now().Before(p.Preview.Expires) }
+
+// Report whether an earlier preview of this run can still be approved.
+func (s *server) open(id string) bool {
+	for _, p := range s.active {
+		if p.ID == id && p.Action == "first" && !p.lapsed() {
+			return true
+		}
+	}
+	return false
+}
+func (r *Run) unsentOnly() bool {
+	first := r.Stages["first"]
+	return len(r.Stages) == 1 && first != nil && !slices.ContainsFunc(first.Attempts, func(a *Attempt) bool { return a.Status != "unsent" })
 }
 func (s *server) call(name string, args map[string]string) (any, error) {
 	for ticket, p := range s.active {
@@ -108,7 +127,7 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		}
 		id = p.ID
 		if name == "prepare_discussion" {
-			if p.Action != "first-complete" {
+			if p.Action != "first-complete" && (p.Action != "discuss" || !p.lapsed()) {
 				return nil, errors.New("one discussion only")
 			}
 			action = "discuss"
@@ -138,6 +157,15 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 			id = args["run_id"]
 		}
 	}
+	if name == "send_once" && (p.Action == "first" || p.Action == "discuss") && p.lapsed() && args["approval_sha256"] == p.Preview.Digest {
+		// A late approval is not a refusal. A new preview needs its own approval.
+		if p.Action == "discuss" {
+			s.active[ticket] = pending{ID: id, Action: "first-complete", Expires: p.Expires}
+		} else if err := s.close(ticket); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("this preview expired before approval, nothing was sent. Use the same prepare tool with the same text for a new preview")
+	}
 	r, done, err := openRun(id)
 	if err != nil {
 		return nil, err
@@ -157,6 +185,9 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		s.active[ticket] = pending{ID: id, Action: "closed", Expires: p.Expires}
 		sent := s.engine.dispatch(r, p.Preview, args["approval_sha256"])
 		if sent != nil && !errors.Is(sent, errUnsaved) {
+			if args["approval_sha256"] != p.Preview.Digest {
+				sent = errors.Join(sent, r.block(p.Preview))
+			}
 			return nil, sent
 		}
 		if p.Action == "first" {
@@ -173,7 +204,7 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		return out, nil
 	}
 	if action == "first" {
-		if len(r.Stages) != 0 || r.Draft != nil {
+		if (len(r.Stages) != 0 || r.Draft != nil) && (s.open(id) || !r.unsentOnly()) {
 			return nil, errors.New("already reserved or sent")
 		}
 		if s.mode == "review" && (r.Hash != args["packet_sha256"] || fmt.Sprint(len(r.Packet)) != args["packet_bytes"] || r.Evidence.Source == nil && r.Evidence.Artifact == nil) {
@@ -207,59 +238,171 @@ func serve(mode string, in io.Reader, out io.Writer) error {
 	if mode == "review" {
 		engine.timeout = reviewTimeout
 	}
-	s := server{mode: mode, engine: engine, active: map[string]pending{}}
+	s := &server{mode: mode, engine: engine, active: map[string]pending{}}
 	defer func() {
 		for id := range s.active {
 			s.close(id)
 		}
 	}()
-	scan := bufio.NewScanner(in)
-	scan.Buffer(make([]byte, 4096), 1<<20)
-	for scan.Scan() {
-		var msg struct {
-			ID     json.RawMessage
-			Method string
-			Params struct {
-				Name      string
-				Arguments map[string]string
-				Protocol  string `json:"protocolVersion"`
-			}
+	return s.run(in, out)
+}
+
+const maxRequest = 1 << 20
+
+// Read one line. Skip the rest of an oversized one so the next stays readable.
+func readRequest(r *bufio.Reader) (line []byte, oversized bool, err error) {
+	for {
+		part, err := r.ReadSlice('\n')
+		if oversized = oversized || len(line)+len(part) > maxRequest; oversized {
+			line = nil
+		} else {
+			line = append(line, part...)
 		}
-		if err := json.Unmarshal(scan.Bytes(), &msg); err != nil {
-			if err = json.NewEncoder(out).Encode(Object{"jsonrpc": "2.0", "id": nil, "error": Object{"code": -32600, "message": "invalid request"}}); err != nil {
-				return err
-			}
+		if err == bufio.ErrBufferFull {
 			continue
 		}
-		if len(msg.ID) == 0 {
-			continue
+		if err == io.EOF && (oversized || len(line) > 0) {
+			err = nil
 		}
-		reply := Object{"jsonrpc": "2.0", "id": msg.ID}
-		switch msg.Method {
-		case "initialize":
-			v := msg.Params.Protocol
-			if v == "" {
-				v = "2025-06-18"
+		return line, oversized, err
+	}
+}
+
+type request struct {
+	id        json.RawMessage
+	name      string
+	args      map[string]string
+	cancelled bool
+}
+
+// Tool calls run one at a time in order. Reading continues meanwhile, so a long
+// send does not block pings or cancellation of calls that are still waiting.
+func (s *server) run(in io.Reader, out io.Writer) error {
+	var mu sync.Mutex
+	var broken error
+	waiting := map[string]*request{}
+	reply := func(id json.RawMessage, field string, value any) {
+		if id == nil {
+			id = json.RawMessage("null")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if broken == nil {
+			broken = json.NewEncoder(out).Encode(Object{"jsonrpc": "2.0", "id": id, field: value})
+		}
+	}
+	fail := func(id json.RawMessage, code int, message string) {
+		reply(id, "error", Object{"code": code, "message": message})
+	}
+	stopped := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return broken
+	}
+	queue := make(chan *request, 64)
+	var worker sync.WaitGroup
+	worker.Go(func() {
+		for q := range queue {
+			mu.Lock()
+			skip := q.cancelled || broken != nil
+			if waiting[string(q.id)] == q {
+				delete(waiting, string(q.id))
 			}
-			reply["result"] = Object{"protocolVersion": v, "capabilities": Object{"tools": Object{}}, "serverInfo": Object{"name": "parallel_pens_" + mode, "version": version}}
-		case "ping":
-			reply["result"] = Object{}
-		case "tools/list":
-			reply["result"] = Object{"tools": toolList(mode)}
-		case "tools/call":
-			value, err := s.call(msg.Params.Name, msg.Params.Arguments)
+			mu.Unlock()
+			if skip {
+				continue
+			}
+			value, err := s.call(q.name, q.args)
 			if err != nil {
 				value = Object{"error": err.Error()}
 			}
-			reply["result"] = Object{"isError": err != nil, "content": []Object{{"type": "text", "text": encode(value)}}}
-		default:
-			reply["error"] = Object{"code": -32601, "message": "unknown method"}
+			reply(q.id, "result", Object{"isError": err != nil, "content": []Object{{"type": "text", "text": encode(value)}}})
 		}
-		if err := json.NewEncoder(out).Encode(reply); err != nil {
+	})
+	defer worker.Wait()
+	defer close(queue)
+	lines := bufio.NewReaderSize(in, 64<<10)
+	for stopped() == nil {
+		line, oversized, err := readRequest(lines)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
 			return err
 		}
+		if oversized {
+			fail(nil, -32600, "request too large")
+			continue
+		}
+		var msg struct{ ID, Method, Params json.RawMessage }
+		if json.Unmarshal(line, &msg) != nil {
+			fail(nil, -32600, "invalid request")
+			continue
+		}
+		var method string
+		if json.Unmarshal(msg.Method, &method) != nil {
+			fail(msg.ID, -32600, "invalid request")
+			continue
+		}
+		if len(msg.ID) == 0 {
+			var cancel struct{ RequestID json.RawMessage }
+			if method == "notifications/cancelled" && json.Unmarshal(msg.Params, &cancel) == nil {
+				mu.Lock()
+				if q := waiting[string(cancel.RequestID)]; q != nil {
+					q.cancelled = true
+				}
+				mu.Unlock()
+			}
+			continue
+		}
+		var params struct {
+			Name      string
+			Arguments map[string]json.RawMessage
+			Protocol  string `json:"protocolVersion"`
+		}
+		if len(msg.Params) > 0 && json.Unmarshal(msg.Params, &params) != nil {
+			fail(msg.ID, -32602, "invalid parameters")
+			continue
+		}
+		switch method {
+		case "initialize":
+			v := params.Protocol
+			if v == "" {
+				v = "2025-06-18"
+			}
+			reply(msg.ID, "result", Object{"protocolVersion": v, "capabilities": Object{"tools": Object{}}, "serverInfo": Object{"name": "parallel_pens_" + s.mode, "version": version}})
+		case "ping":
+			reply(msg.ID, "result", Object{})
+		case "tools/list":
+			reply(msg.ID, "result", Object{"tools": toolList(s.mode)})
+		case "tools/call":
+			q := &request{id: msg.ID, name: params.Name, args: map[string]string{}}
+			invalid := ""
+			for k, raw := range params.Arguments {
+				var text *string
+				if json.Unmarshal(raw, &text) != nil || text == nil {
+					invalid = k
+					break
+				}
+				q.args[k] = *text
+			}
+			if invalid != "" {
+				fail(msg.ID, -32602, fmt.Sprintf("argument %q must be text", tail(invalid, 80)))
+				continue
+			}
+			mu.Lock()
+			waiting[string(q.id)] = q
+			mu.Unlock()
+			select {
+			case queue <- q:
+			default:
+				fail(msg.ID, -32000, "too many waiting requests")
+			}
+		default:
+			fail(msg.ID, -32601, "unknown method")
+		}
 	}
-	return scan.Err()
+	return stopped()
 }
 func handshake(path, mode string) error {
 	data, err := clientRun(filepath.Dir(path), path, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n", 10*time.Second, "serve", mode)
