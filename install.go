@@ -99,10 +99,14 @@ func applyTransaction(t Transaction) error {
 		if n == c.After {
 			continue
 		}
-		if n != c.Before {
-			return fmt.Errorf("customized path, stopped before overwriting %s", c.Path)
+		next, ok := carry(c.Before, n, c.After)
+		if !ok {
+			return fmt.Errorf("%s changed while an installation was interrupted. Undo that edit, run this command again, then redo the edit", c.Path)
 		}
-		if err = change(c.Path, c.After); err != nil {
+		if next == n {
+			continue
+		}
+		if err = change(c.Path, next); err != nil {
 			return err
 		}
 	}
@@ -114,8 +118,11 @@ func applyTransaction(t Transaction) error {
 func commitChanges(t Transaction) error {
 	for _, c := range t.Changes {
 		n, err := inspect(c.Path)
-		if err != nil || n != c.Before {
-			return errors.New("configuration changed during preparation")
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.Path, err)
+		}
+		if n != c.Before {
+			return fmt.Errorf("%s changed during preparation, try again", c.Path)
 		}
 	}
 	if err := save(dataPath("pending.json"), t); err != nil {
@@ -247,11 +254,10 @@ func install(args []string, m Manifest) (Object, error) {
 	changed := []Change{}
 	queue := func(p string, before, after Node) error {
 		if expected, ok := old[p]; ok && before != expected {
-			if p != filepath.Join(codexHome(), "config.toml") {
-				return fmt.Errorf("preserving edited %s", p)
-			}
-			if _, ok := configPreamble(expected, before, expected); !ok {
-				return fmt.Errorf("preserving edited %s", p)
+			// Update may add a deleted section or link again. It never replaces edits.
+			edited, _ := drift(expected.Body, before.Body)
+			if before.Kind != "" && (edited || !hasSection(expected.Body)) {
+				return driftError(p, expected, before)
 			}
 		}
 		if before != after {
@@ -451,43 +457,42 @@ func manage(action string, args []string) (Object, error) {
 	if action == "rollback" {
 		keep = len(m.Batches) - 1
 	}
-	targets := map[string]Node{}
+	current := latest(m)
+	var paths []string
 	for _, batch := range m.Batches[keep:] {
 		for _, c := range batch {
-			if _, ok := targets[c.Path]; !ok {
-				targets[c.Path] = c.Before
+			if !slices.Contains(paths, c.Path) {
+				paths = append(paths, c.Path)
 			}
 		}
 	}
-	current := latest(m)
 	var changes []Change
-	for p, n := range targets {
-		if current[p] != n {
-			before := current[p]
-			if p == filepath.Join(codexHome(), "config.toml") {
-				actual, err := inspect(p)
-				if err != nil {
-					return nil, err
-				}
-				before, n = actual, actual
-				for i := len(m.Batches) - 1; i >= keep; i-- {
-					for _, c := range m.Batches[i] {
-						if c.Path != p {
-							continue
-						}
-						if n == c.After {
-							n = c.Before
-							continue
-						}
-						restored, ok := configPreamble(c.After, n, c.Before)
-						if !ok {
-							return nil, errors.New("Codex settings conflict, preserved current settings")
-						}
-						n = restored
-					}
-				}
+	for _, p := range paths {
+		live, err := inspect(p)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if live != current[p] {
+			if err = driftError(p, current[p], live); err != nil {
+				return nil, err
 			}
-			changes = append(changes, Change{p, before, n})
+		}
+		// Undo one installation at a time on top of the user's current file.
+		n := live
+		for i := len(m.Batches) - 1; i >= keep; i-- {
+			for _, c := range m.Batches[i] {
+				if c.Path != p {
+					continue
+				}
+				restored, ok := carry(c.After, n, c.Before)
+				if !ok {
+					return nil, fmt.Errorf("cannot restore %s without losing later edits, kept the current file", p)
+				}
+				n = restored
+			}
+		}
+		if n != live {
+			changes = append(changes, Change{p, live, n})
 		}
 	}
 	m.Batches = m.Batches[:keep]
