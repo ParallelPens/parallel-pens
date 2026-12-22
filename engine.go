@@ -398,7 +398,7 @@ func (r *Run) material() json.RawMessage { return json.RawMessage(r.Packet) }
 // lock file while it is open, so release it before removing the directory.
 // A concurrent openRun can no longer load or dispatch the retired run.
 func finishRun(id string) error {
-	r, unlock, err := openRun(id)
+	r, unlock, err := loadRun(id)
 	if err != nil {
 		return err
 	}
