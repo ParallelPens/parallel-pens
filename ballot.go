@@ -37,12 +37,56 @@ func weighted(w, s Scores) (float64, bool) {
 	}
 	return total, true
 }
+
+// Find the one JSON object in an answer. Models often add a sentence or a code
+// fence around it. Two objects are ambiguous, so accept neither.
 func jsonBody(body string) []byte {
+	body = strings.TrimSpace(body)
 	if strings.HasPrefix(body, "```") && strings.HasSuffix(body, "```") {
 		_, body, _ = strings.Cut(body, "\n")
-		body = strings.TrimSuffix(body, "```")
+		body = strings.TrimSpace(strings.TrimSuffix(body, "```"))
 	}
-	return []byte(strings.TrimSpace(body))
+	if json.Valid([]byte(body)) {
+		return []byte(body)
+	}
+	var found []byte
+	// Bound the attempts, since every brace can start a new scan.
+	for range 64 {
+		start := strings.IndexByte(body, '{')
+		if start < 0 {
+			return found
+		}
+		body = body[start:]
+		var object json.RawMessage
+		decoder := json.NewDecoder(strings.NewReader(body))
+		if decoder.Decode(&object) != nil {
+			body = body[1:]
+			continue
+		}
+		body = body[decoder.InputOffset():]
+		if string(object) == "{}" {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = object
+	}
+	return nil
+}
+
+// A null decodes to zero, which would look like a real score.
+type rawScores map[string]*float64
+
+func (raw rawScores) values() Scores {
+	scores := Scores{}
+	for k, v := range raw {
+		if v == nil {
+			return nil
+		}
+		scores[k] = *v
+	}
+	return scores
 }
 
 type Assessment struct {
@@ -63,8 +107,9 @@ func assess(body string, weights Scores) Assessment {
 	if !nonempty(a.Plan) {
 		a.PlanError = "Missing remediation plan"
 	}
-	var scores Scores
-	if json.Unmarshal(fields["scores"], &scores) == nil && !strings.Contains(string(fields["scores"]), "null") {
+	var raw rawScores
+	if json.Unmarshal(fields["scores"], &raw) == nil {
+		scores := raw.values()
 		if n, ok := weighted(weights, scores); ok {
 			a.Scores = scores
 			a.Weighted = &n
@@ -139,18 +184,18 @@ type Mark struct {
 }
 
 func ballot(a *Attempt, rubric Scores) map[string]Mark {
-	var rows map[string]Scores
-	body := jsonBody(a.Answer)
-	if strings.Contains(string(body), "null") || json.Unmarshal(body, &rows) != nil || len(rows) != len(a.Keys) {
+	var rows map[string]rawScores
+	if json.Unmarshal(jsonBody(a.Answer), &rows) != nil || len(rows) != len(a.Keys) {
 		return nil
 	}
 	marks := map[string]Mark{}
 	for id, label := range a.Keys {
-		n, ok := weighted(rubric, rows[id])
+		scores := rows[id].values()
+		n, ok := weighted(rubric, scores)
 		if !ok {
 			return nil
 		}
-		marks[label] = Mark{rows[id], n}
+		marks[label] = Mark{scores, n}
 	}
 	return marks
 }
