@@ -68,3 +68,59 @@ func TestUnsuitableExtraFilesAreSkipped(t *testing.T) {
 		}
 	}
 }
+
+func TestGitStaysLocal(t *testing.T) {
+	run, write := scopeRepo(t)
+	write("main.go", "first\n")
+	run("add", ".")
+	run("commit", "-qm", "one")
+	write("main.go", "second\n")
+	run("commit", "-qam", "two")
+	source, _ := filepath.Abs(".")
+	c, err := parse("codex", "*review")
+	must(t, err)
+
+	// Another repository in the environment must not be compared.
+	other := t.TempDir()
+	run("init", "-q", other)
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	r, err := prepare(c, Input{Brief: "inspect", Files: []string{"main.go"}, Base: "HEAD~1"})
+	must(t, err)
+	if !strings.Contains(r.Packet, "-first") {
+		t.Fatal("compared with another repository", r.Packet)
+	}
+	os.Unsetenv("GIT_DIR")
+	os.Unsetenv("GIT_WORK_TREE")
+
+	if runtime.GOOS != "windows" {
+		marker := filepath.Join(other, "ran")
+		hook := filepath.Join(other, "monitor")
+		must(t, os.WriteFile(hook, []byte("#!/bin/sh\n: > '"+marker+"'\n"), 0700))
+		run("config", "core.fsmonitor", hook)
+		_, err = prepare(c, Input{Brief: "inspect", Files: []string{"main.go"}, Dirs: []string{"."}})
+		must(t, err)
+		if _, err = os.Stat(marker); err == nil {
+			t.Fatal("ran a program from the repository's configuration")
+		}
+		run("config", "--unset", "core.fsmonitor")
+	}
+
+	run("config", "uploadpack.allowFilter", "true")
+	clone := filepath.Join(t.TempDir(), "partial")
+	run("clone", "-q", "--filter=blob:none", "file:///"+strings.TrimPrefix(filepath.ToSlash(source), "/"), clone)
+	t.Chdir(clone)
+	missing := func() string { return run("rev-list", "--objects", "--all", "--missing=print") }
+	before := missing()
+	if !strings.Contains(before, "?") {
+		t.Skip("this Git version made a full clone")
+	}
+	if _, err = prepare(c, Input{Brief: "inspect", Files: []string{"main.go"}, Base: "HEAD~1"}); err == nil || !strings.Contains(err.Error(), "main.go") || !strings.Contains(err.Error(), "download") {
+		t.Fatal("no explanation", err)
+	}
+	if missing() != before {
+		t.Fatal("contacted the remote")
+	}
+	_, err = prepare(c, Input{Brief: "inspect", Files: []string{"main.go"}})
+	must(t, err)
+}

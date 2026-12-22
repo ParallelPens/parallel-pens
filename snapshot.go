@@ -34,15 +34,30 @@ func safeName(name string) bool {
 	}
 	return true
 }
+
+// Variables that make Git use another repository, index or pathspec style.
+var gitOverrides = strings.Fields("GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX GIT_GRAFT_FILE GIT_SHALLOW_FILE GIT_REPLACE_REF_BASE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS")
+
+// Read only what is already on this machine. Older Git versions ignore
+// GIT_NO_LAZY_FETCH, so no transport protocol is allowed either.
+func gitEnvironment() []string {
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(gitOverrides, strings.ToUpper(name))
+	})
+	return append(env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+}
 func git(dir, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	prefix := []string{"--no-pager"}
+	// A repository can configure a monitor program. Reading evidence must not run it.
+	prefix := []string{"--no-pager", "-c", "core.fsmonitor=false"}
 	if args[0] != "check-ignore" {
 		prefix = append(prefix, "--literal-pathspecs")
 	}
 	cmd := exec.CommandContext(ctx, "git", append(prefix, args...)...)
 	cmd.Dir = dir
+	cmd.Env = gitEnvironment()
 	cmd.Stdin = strings.NewReader(input)
 	var buf capBuffer
 	buf.max = 16 << 20
