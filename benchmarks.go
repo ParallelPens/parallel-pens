@@ -120,7 +120,10 @@ func cachedFeed(name string, get reader) Feed {
 	path := dataPath("benchmarks", name+".json")
 	var prev Feed
 	if loadFile(path, &prev) == nil && recent(prev.Checked) {
-		return prev
+		// Retry a failure soon, but not on every call.
+		if prev.Error == "" || now().Sub(prev.Checked) < 10*time.Minute {
+			return prev
+		}
 	}
 	v, err := readFeed(name, get)
 	if err != nil {
