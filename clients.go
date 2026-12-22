@@ -222,20 +222,28 @@ func refresh(tool string) (map[string][]string, error) {
 	}
 	return models, nil
 }
-func catalog(tool string) (map[string][]string, error) {
-	if err := privateDir(dataPath("catalogs")); err != nil {
-		return nil, err
+
+var refreshCatalog = refresh
+
+// The Claude list comes from a public page, so Claude can work while the page
+// cannot be reached. Reuse an old list for up to a week and tell the user.
+func catalog(tool string) (models map[string][]string, note string, err error) {
+	if err = privateDir(dataPath("catalogs")); err != nil {
+		return nil, "", err
 	}
 	p := dataPath("catalogs", tool+".json")
 	var cache Catalog
-	if loadFile(p, &cache) == nil && cache.Models != nil && recent(cache.Checked) {
-		return cache.Models, nil
+	cached := loadFile(p, &cache) == nil && cache.Models != nil
+	if cached && recent(cache.Checked) {
+		return cache.Models, "", nil
 	}
-	models, err := refresh(tool)
-	if err != nil {
-		return nil, err
+	if models, err = refreshCatalog(tool); err != nil {
+		if age := now().Sub(cache.Checked); tool == "claude" && cached && age >= 0 && age < 7*24*time.Hour {
+			return cache.Models, "Model list from " + cache.Checked.UTC().Format("2 January 2006") + ", the current list is unavailable", nil
+		}
+		return nil, "", err
 	}
-	return models, save(p, Catalog{now(), models})
+	return models, "", save(p, Catalog{now(), models})
 }
 func recent(t time.Time) bool { age := now().Sub(t); return age >= 0 && age < 24*time.Hour }
 func versionParts(v string) []int {
@@ -287,7 +295,7 @@ func resolve(p Peer, choice Choice) (Peer, error) {
 	if p.Model != "" {
 		return p, nil
 	}
-	models, err := catalog(p.Tool)
+	models, note, err := catalog(p.Tool)
 	if err != nil {
 		return p, err
 	}
@@ -295,14 +303,21 @@ func resolve(p Peer, choice Choice) (Peer, error) {
 		cp := p
 		cp.Family = choice.Family
 		if id, e := selectModel(cp, models); e == nil && !(p.Tool == "claude" && prefs.Families[cp.Family] != "claude") && !(p.Effort == "medium" && (cp.Family == "sol" || cp.Family == "opus")) {
-			cp.Selection = choice.Evidence
+			cp.Selection = joined(choice.Evidence, note)
 			cp.Model = id
 			return cp, nil
 		}
 		p.Selection = "Unverified choice, retained preset"
 	}
+	p.Selection = joined(p.Selection, note)
 	p.Model, err = selectModel(p, models)
 	return p, err
+}
+func joined(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + ". " + b
 }
 
 type Response struct {
