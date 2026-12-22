@@ -226,8 +226,8 @@ func TestClientsAndUsage(t *testing.T) {
 	if m, e := selectModel(p, map[string][]string{"claude-fable-5-2": nil, "claude-fable-5-10": nil}); e != nil || m != "claude-fable-5-10" {
 		t.Fatal(m, e)
 	}
-	if _, err := receipt(p, `{"result":"ok","model":"claude-fable-5-2","modelUsage":{"claude-fable-5":{}}}`, ""); err == nil {
-		t.Fatal("conflicting models")
+	if r, err := receipt(p, `{"result":"ok","model":"claude-fable-5-2","modelUsage":{"claude-fable-5":{}}}`, ""); err != nil || r.Warning == "" || r.Reported != "claude-fable-5" {
+		t.Fatal("conflicting models are not flagged", r, err)
 	}
 	r, err := receipt(p, `{"result":"ok","modelUsage":{"claude-fable-5-2":{}},"usage":{"input_tokens":2,"cache_read_input_tokens":3}}`, "")
 	must(t, err)

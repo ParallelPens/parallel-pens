@@ -331,6 +331,9 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		a.Duration = now().Sub(a.Started).Seconds()
 		if done.err != nil {
 			a.Error = done.err.Error()
+			if errors.Is(done.err, errNotSent) {
+				a.Status, a.Started, a.Duration, a.Bytes = "unsent", time.Time{}, 0, 0
+			}
 		} else if done.answer.Peer != a.Peer || !nonempty(done.answer.Answer) || len(done.answer.Answer) > 1<<20 {
 			a.Error = "unconfirmed client response"
 		} else {
@@ -340,13 +343,23 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 				a.Assessment = assess(a.Answer, r.Evidence.Rubric)
 			}
 		}
-		if err := r.save(); err != nil {
-			saveErr = err
-		}
+		// Every save writes the whole run, so a later success repairs an earlier failure.
+		saveErr = r.save()
 	}
 	wg.Wait()
-	return saveErr
+	if saveErr != nil {
+		time.Sleep(200 * time.Millisecond)
+		saveErr = r.save()
+	}
+	if saveErr != nil {
+		return fmt.Errorf("%w: %v", errUnsaved, saveErr)
+	}
+	return nil
 }
+
+// The run in memory still holds the answers. Callers must return them.
+var errUnsaved = errors.New("answers arrived but could not be saved, so later commands will report unknown delivery")
+
 func (r *Run) result(action string) (any, error) {
 	if action == "prefetch" {
 		return Object{"ready": true}, nil
@@ -430,7 +443,14 @@ func (r *Run) redacted() Object {
 	for _, stage := range strings.Fields("first discuss rank score") {
 		if s := r.Stages[stage]; s != nil {
 			for _, a := range s.Attempts {
-				statuses[fmt.Sprintf("%s/%s", stage, a.Family)] = Object{"status": a.Status, "model": a.Model, "started": a.Started}
+				row := Object{"status": a.Status, "model": a.Model, "started": a.Started}
+				if a.Error != "" {
+					row["error"] = a.Error
+				}
+				if a.Warning != "" {
+					row["warning"] = a.Warning
+				}
+				statuses[fmt.Sprintf("%s/%s", stage, a.Family)] = row
 			}
 		}
 	}

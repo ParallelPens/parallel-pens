@@ -13,11 +13,13 @@ import (
 
 type capBuffer struct {
 	bytes.Buffer
-	max int
+	max  int
+	full bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
 	if b.Len()+len(p) > b.max {
+		b.full = true
 		return 0, errors.New("output too large")
 	}
 	return b.Buffer.Write(p)

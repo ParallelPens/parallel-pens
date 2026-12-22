@@ -155,8 +155,9 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		}
 		// Consume even on rejection. Never reuse permission for a different transfer.
 		s.active[ticket] = pending{ID: id, Action: "closed", Expires: p.Expires}
-		if err = s.engine.dispatch(r, p.Preview, args["approval_sha256"]); err != nil {
-			return nil, err
+		sent := s.engine.dispatch(r, p.Preview, args["approval_sha256"])
+		if sent != nil && !errors.Is(sent, errUnsaved) {
+			return nil, sent
 		}
 		if p.Action == "first" {
 			s.active[ticket] = pending{ID: id, Action: "first-complete", Expires: p.Expires}
@@ -165,7 +166,11 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return Object{"ticket": ticket, "result": result}, nil
+		out := Object{"ticket": ticket, "result": result}
+		if sent != nil {
+			out["warning"] = sent.Error()
+		}
+		return out, nil
 	}
 	if action == "first" {
 		if len(r.Stages) != 0 || r.Draft != nil {

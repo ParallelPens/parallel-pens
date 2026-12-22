@@ -234,15 +234,25 @@ func cli(args []string) (any, error) {
 		if err = authorize("Send these requests? Usage may be billed.", preview); err != nil {
 			return nil, errors.Join(err, r.block(preview))
 		}
-		if err = engine.dispatch(r, preview, preview.Digest); err != nil {
+		err = engine.dispatch(r, preview, preview.Digest)
+		// Early answers stay hidden until the host draft is saved.
+		if err != nil && (action == "prefetch" || !errors.Is(err, errUnsaved)) {
 			return nil, err
 		}
 	}
-	return r.result(action)
+	value, failed := r.result(action)
+	if failed != nil {
+		return nil, errors.Join(err, failed)
+	}
+	return value, err
 }
 func main() {
 	value, err := cli(os.Args[1:])
 	if err != nil {
+		// Paid answers go to standard output even if saving them failed.
+		if errors.Is(err, errUnsaved) && value != nil {
+			_ = json.NewEncoder(os.Stdout).Encode(value)
+		}
 		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+" error:", err)
 		os.Exit(1)
 	}
