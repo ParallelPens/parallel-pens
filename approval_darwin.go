@@ -63,7 +63,7 @@ func desktopConfirm(title, details string, check bool) error {
 	}
 	app.Send(sel("activateIgnoringOtherApps:"), true)
 	if alert.Send(sel("runModal")) != 1001 {
-		return errors.New("blocked by user, nothing sent")
+		return errDeclined
 	}
 	return nil
 }

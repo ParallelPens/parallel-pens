@@ -97,6 +97,16 @@ On macOS a restricted shell can select `--desktop` on `prepare` for file reads a
 
 For terminal operation a human reviews the exact outgoing requests and enters a one-use confirmation at the controlling terminal. An unattended shell cannot supply consent on stdin. Each external stage requires fresh approval. For the optional Codex max discussion services, use the host's own prompted tool calls. The prepare step returns a preview. The subsequent `send_once` is bound to the ticket and the approved digest. An approval after the five-minute limit sends nothing. Prepare again with the same text for a new preview. A wrong digest closes that stage. The service trusts the host to enforce its prompt. Never host it in an environment that allows unapproved calls.
 
+### Approving without a Mac window
+
+An agent's shell usually has no terminal, and only macOS has the approval window. On Linux and Windows, approve each sending stage yourself.
+
+1. Ask the agent to save its input in a private file and give you the full command, for example `parallel-pens first --run RUN --input-file FILE`.
+2. Run it in your own terminal. Check the recipients and content, then type the code.
+3. Ask the agent to run the same command. It returns the saved answers without sending anything again.
+
+A code review also asks before `prepare` reads project files. Run that command from the project folder. If there is no terminal, nothing is sent and the run stays open. If you decline, that stage is closed.
+
 ### Full access
 
 Trust is off by default. On a machine where you trust the Full access agent with your signed-in accounts, add `--trust-full-access` to installation or run this with the installed version.

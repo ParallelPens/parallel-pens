@@ -47,6 +47,8 @@ Then send the following as a message on its own:
 *review codex
 ```
 
+Approve the request when asked. On macOS a window appears. On Linux and Windows the host gives you a command to [approve in your own terminal](docs/go-guide.md#approving-without-a-mac-window).
+
 Look for an actual Codex response and the host's explanation of what changed. A useful finding for this example is that deletion should follow confirmation of a successful, complete upload. The host reports unavailable reviewers and any partial result. One named reviewer costs one external model call for a successful plain review.
 
 ## Compare proposed fixes
