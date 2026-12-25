@@ -103,7 +103,7 @@ func setup(in io.Reader, out io.Writer, args []string) (any, error) {
 			flags = append(flags, "--codex-plan", "--codex-review")
 		}
 	}
-	link := filepath.Join(home(), ".local", "bin", "parallel-pens")
+	link := commandLink()
 	_, linked := latest(installed)[link]
 	if suffix == "" && !linked {
 		if _, err := os.Lstat(link); errors.Is(err, os.ErrNotExist) {
@@ -118,6 +118,15 @@ func setup(in io.Reader, out io.Writer, args []string) (any, error) {
 		} else {
 			fmt.Fprintln(out, "Leaving the existing command path alone. Use the installed executable shown below.")
 		}
+	}
+	exception := false
+	if linked && slices.Contains(selected, "claude") && !hasExclusions() && os.Getenv("CLAUDECODE") == "" {
+		fmt.Fprintln(out, sandboxNotice)
+		answer, err := choose("Add this exception to ~/.claude/settings.json? [y/N]", "", "n", "no", "y", "yes")
+		if err != nil {
+			return nil, err
+		}
+		exception = answer == "y" || answer == "yes"
 	}
 	trust := trustsFullAccess()
 	if trust {
@@ -139,6 +148,9 @@ func setup(in io.Reader, out io.Writer, args []string) (any, error) {
 	} else {
 		fmt.Fprintln(out, "Full access will remain display-only.")
 	}
+	if exception {
+		fmt.Fprintln(out, "Claude Code's shell sandbox will allow plan and review commands.")
+	}
 	answer, err := choose("Apply these changes? [y/N]", "", "n", "no", "y", "yes")
 	if err != nil {
 		return nil, err
@@ -151,6 +163,12 @@ func setup(in io.Reader, out io.Writer, args []string) (any, error) {
 		return result, err
 	}
 	fmt.Fprintln(out, "Installed executable:", result["executable"])
+	if exception {
+		// The installation already succeeded, so a problem here is only a note.
+		if _, err := setExclusions(true); err != nil {
+			fmt.Fprintln(out, "The sandbox exception was not added.", err)
+		}
+	}
 	command := "./parallel-pens"
 	if suffix != "" {
 		command = `.\parallel-pens.exe`

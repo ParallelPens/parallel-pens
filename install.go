@@ -205,7 +205,7 @@ func install(args []string, m Manifest) (Object, error) {
 	services := slices.Clone(m.Services)
 	migrate := false
 	trustOption := ""
-	binLink := filepath.Join(home(), ".local", "bin", "parallel-pens")
+	binLink := commandLink()
 	_, linkCLI := latest(m)[binLink]
 	for _, arg := range args {
 		switch arg {
@@ -520,5 +520,14 @@ func manage(action string, args []string) (Object, error) {
 	if err = commitChanges(Transaction{m, changes}); err != nil {
 		return nil, err
 	}
-	return Object{"restored": len(changes), "retained": "private versions and run journals"}, nil
+	out := Object{"restored": len(changes), "retained": "private versions and run journals"}
+	if _, owned := latest(m)[commandLink()]; !owned {
+		// Never leave an exception for a command path that is now free.
+		if removed, err := setExclusions(false); err != nil {
+			out["next_steps"] = []string{"Remove the Parallel Pens entries from sandbox.excludedCommands yourself. " + err.Error()}
+		} else if removed {
+			out["claude_sandbox"] = "exceptions removed"
+		}
+	}
+	return out, nil
 }

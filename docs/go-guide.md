@@ -29,13 +29,26 @@ Use an executable from a trusted source. For a signed download, verify the exact
 
 | Command | What it checks |
 | --- | --- |
-| `doctor` | Local clients, Git, managed files, installed executable hash, selected hosts and effective permissions. Runs offline. An absent installation is expected before setup. |
+| `doctor` | Whether this shell can save runs (`state`), local clients, Git, managed files, installed executable hash, selected hosts and effective permissions. Runs offline. An absent installation is expected before setup. |
 | `doctor --online` | Verifies that Git launches and checks sign-in and fresh model listings for installed clients. Optionally append `codex`, `claude` or `antigravity` to limit the client check. No model requests. |
 | `doctor --live claude codex --allow-billing` | One potentially billed high-effort synthetic timer plan from Claude's route to Codex. Substitute distinct host and peer names. Checks the peer adapter independently of desktop shortcut recognition. |
 
 Online checks use `codex login status`, `claude auth status --json` and `agy usage --json` in an empty temporary directory. Only the sign-in result is returned. A failed check can mean a client version or connectivity problem. The listing comes from `codex debug models`, `agy models` or the public Claude model page. A listed model may still require account access. A live check uses the usual permissions, sends only a fixed example, and returns a receipt without model text. Never repeat an uncertain delivery automatically.
 
 Run diagnostics inside the host to check its active mode. A normal terminal can report `native` even if a desktop chat has Full access. For `installation.status=attention`, inspect the reported file or permission mismatch before attempting an update. If `pending`, run `update` to complete recovery, then recheck. If a command is missing, install its CLI or make it visible on the host's PATH and restart the app.
+
+### Claude Code's sandbox
+
+Claude Code can run shell commands in a [sandbox](https://code.claude.com/docs/en/sandboxing). A sandboxed command cannot write to `~/.parallel-pens` or use the reviewers' sign-ins and network. `doctor` then reports `"state":"blocked"`, and every command that needs a run stops before it reads, asks or sends anything.
+
+`parallel-pens sandbox claude` adds exceptions to [`sandbox.excludedCommands`](https://code.claude.com/docs/en/settings-reference#sandbox-excludedcommands) in `~/.claude/settings.json`. It needs the command link, so run `parallel-pens update --link` first if you skipped it.
+
+- **What is excluded** — One entry each for `doctor`, `prepare`, `prefetch`, `first`, `discuss`, `rank`, `score`, `status`, `material`, `metrics`, `finish` and `benchmarks`, only at `~/.local/bin/parallel-pens`. These run with your normal access. Setup, installation, updates, trust changes and this command stay in the sandbox.
+- **What stays the same** — Claude Code's permission rules still decide whether a command runs. In prompted mode, Parallel Pens still asks before it reads project files and before each transfer.
+- **Who can add it** — Only you, by typing a code in your own terminal. The command refuses to run from Claude Code. The rest of the file is kept as it is.
+- **How to call it** — Claude Code matches the text of the command. A quoted program path, `cd`, a variable, a pipe, a redirect or a second command keeps the call in the sandbox. The skill and `doctor` tell the agent which form to use.
+
+Remove the entries with `parallel-pens sandbox claude --remove`. Uninstalling removes them too. An organization's managed settings can overrule them. For another host with a sandbox, allow the command to run outside it with that host's own setting.
 
 ### Scripted installation
 
@@ -149,6 +162,7 @@ The [offline workflow](../.github/workflows/tests.yml) uses Go alone. The last c
 | Existing shortcuts and strict exclusions | `TestCommands`, `TestFrozenReference` compare 120 host and command combinations. `TestScopedDiscussions`, `TestDiscussionMentionsStayInactive` and `TestScopeHintStaysLocal` check scoped requests, exclusions and local handling. | Test direct user turn provenance in each real host. |
 | Frozen review scope and privacy | `TestSnapshotScope`, `TestEvidenceBoundary`, `TestReviewCompaction` and a byte comparison of changed, unchanged, deleted, added and UTF-8 source against Python. | Qualify actual Windows ACLs, links and Git paths. |
 | Installation and recovery | `TestEditsAroundSectionsSurvive` and `TestEditDuringInterruptedInstall` keep user edits. `TestInstalledBinary` runs the built binary in a temporary home with recording fixtures and without Python or Go on PATH. `TestMigration`, `TestRecoverInterruptedInstall` and `TestStagedUpgradeAndRollback` cover links and transactions. | Confirm upgrade from a signed public build on each native target. |
+| Claude Code's sandbox | `TestBlockedShellStopsBeforeAskingAnything`, `TestOnlyTheUserAddsTheException`, `TestExceptionsNameOnlyReviewCommands`, `TestExceptionEditsKeepUserSettings` and `TestUninstallRemovesTheException` use a read-only run folder and disposable settings. | Confirm in a real sandboxed session that Claude Code honors the entries and the Mac window opens. |
 | Client selection | `TestClientsAndUsage`, `TestCatalogRefreshAndChoice`, `TestPublishers`, `TestStaleBenchmarkCache`. | Verify fresh sign-in and endpoint changes using consenting accounts. |
 | Concurrent drafts, discussion and scoring | `TestApprovalAndPartialDelivery`, `TestBallots`, `TestPartialJudgeAndRecovery` and 12 seeded reference scores. | Exercise real host UI approvals separately. |
 | Replay, denial and uncertain delivery | `TestLateApprovalCanBePreparedAgain`, `TestServiceRespondsWhileSending`, `TestReceiptKeepsPaidAnswer`, `TestFailureReasons`, `TestAnswerSurvivesFailedSave`, `TestServiceBoundaries`, `TestExpiredPreviewAndDeniedPolicy`, `TestJournalOnRealClientTermination`, `TestRetryOnlyUnsent`. | Check host policy propagation in a fresh session. Full access delegates trust only after explicit opt-in. |

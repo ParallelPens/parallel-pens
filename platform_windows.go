@@ -56,6 +56,10 @@ func lock(p string) (func(), error) {
 	}
 	return func() { f.Close() }, nil
 }
+
+// Agent shells on Windows have no file sandbox to detect here.
+func writable(string) bool { return true }
+
 func syncDir(p string) error { return nil }
 func runClient(c *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)

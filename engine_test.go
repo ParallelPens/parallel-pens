@@ -21,6 +21,7 @@ func isolated(t *testing.T) string {
 	t.Setenv("PARALLEL_PENS_MODE", "")
 	t.Setenv("CODEX_PERMISSION_PROFILE", "")
 	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "")
+	t.Setenv("CLAUDECODE", "")
 	return dir
 }
 func must(t *testing.T, err error) {

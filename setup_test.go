@@ -18,6 +18,9 @@ func wizardInput(hosts, services, trust, confirm string) string {
 	}
 	if suffix == "" {
 		lines = append(lines, "")
+		if hosts == "" || hosts == "all" || strings.Contains(hosts, "claude") {
+			lines = append(lines, "") // Decline the sandbox exception.
+		}
 	}
 	return strings.Join(append(lines, trust, confirm, ""), "\n")
 }
@@ -55,7 +58,11 @@ func TestSetupSelectionAndHealth(t *testing.T) {
 	}
 	// A second setup must preserve the choice without asking for trust again.
 	log.Reset()
-	_, err = setup(strings.NewReader("\ny\n"), &log, nil)
+	again := "\ny\n"
+	if suffix == "" {
+		again = "\n\ny\n" // The declined sandbox exception is offered again.
+	}
+	_, err = setup(strings.NewReader(again), &log, nil)
 	must(t, err)
 	if strings.Contains(log.String(), "Type TRUST") || !trustsFullAccess() {
 		t.Fatal("trust was not retained")
