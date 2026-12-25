@@ -28,6 +28,7 @@ func lock(p string) (func(), error) {
 	}
 	return func() { f.Close() }, nil
 }
+func writable(p string) bool { return unix.Access(p, unix.W_OK) == nil }
 func syncDir(p string) error {
 	d, err := os.Open(p)
 	if err != nil {

@@ -31,6 +31,14 @@ Review the detected clients, select hosts and confirm the changes. The wizard of
 
 Restart the selected hosts and start a fresh chat. Run `./parallel-pens doctor` for local checks or `./parallel-pens doctor --online` to check sign-in and model listings without requesting any model answers. For scripted installs and recovery see the [Go guide](docs/go-guide.md#installation).
 
+**Claude Code with a sandbox?** Its sandbox for shell commands blocks saved runs and the reviewers' sign-ins. The wizard offers an exception for plan and review commands. To add it later, run this once in your own terminal:
+
+```sh
+parallel-pens sandbox claude
+```
+
+It shows the exact entries and asks for a code before changing `~/.claude/settings.json`. Your approvals stay the same. Undo it with `parallel-pens sandbox claude --remove`. See [how the exception works](docs/go-guide.md#claude-codes-sandbox).
+
 **Switching from the Python beta?** Finish open jobs there first. Use `setup --migrate` for a recognized installation. Keep the old checkout and server directories for rollback. Follow the [installation and recovery guide](docs/go-guide.md) for upgrades and conflicts.
 
 ## Try one review

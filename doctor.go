@@ -78,8 +78,13 @@ func doctor() Object {
 	} else if d.mode == accessBlocked && !trustsFullAccess() {
 		notes = append(notes, "Full access is display-only. Use setup to review the optional trust setting.")
 	}
+	state := "ready"
+	if !stateWritable() {
+		state = "blocked"
+		notes = append(notes, "This shell cannot save a run or reach the reviewers. "+sandboxHelp())
+	}
 	out := Object{
-		"version": version, "git": git, "clients": paths, "login": "not checked offline",
+		"version": version, "state": state, "git": git, "clients": paths, "login": "not checked offline",
 		"full_access": fullAccessStatus(), "active_mode": d.mode, "home": dataPath(),
 		"installation": status, "next_steps": notes,
 	}
@@ -169,7 +174,7 @@ func installationHealth() Object {
 	if len(m.Services) > 0 {
 		check(filepath.Join(codexHome(), "config.toml"), "Codex services")
 	}
-	for _, p := range []string{dataPath(trustFile), filepath.Join(home(), ".local", "bin", "parallel-pens")} {
+	for _, p := range []string{dataPath(trustFile), commandLink()} {
 		if _, owned := managed[p]; owned {
 			check(p, filepath.Base(p))
 		}
@@ -299,6 +304,9 @@ func authCheck(tool string, run func(...string) (string, error)) string {
 func liveCheck(host, peer string, runner Runner) (out Object, err error) {
 	if !slices.Contains(hosts, peer) || host == peer {
 		return nil, errors.New("select a distinct peer")
+	}
+	if err := requireState(); err != nil {
+		return nil, err
 	}
 	c, err := parse(host, "*plan "+peer)
 	if err != nil {

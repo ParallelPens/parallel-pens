@@ -19,6 +19,12 @@ If parsing fails, only use `propose` for an otherwise clear affirmative request.
 
 Check `doctor` on the installed executable. Use the same mode for the entire run.
 
+If its `state` is `blocked`, this shell is sandboxed. A command in it cannot save a run or reach the reviewers. Follow the last entry in `next_steps` before any other step:
+
+- **A setup command for the user (Claude Code)** — Give it to them with one sentence on what it changes, then stop. Never run it or edit the host's settings yourself.
+- **The installed command path (Claude Code)** — Run `doctor` again in exactly that form. Once `state` is `ready`, use this form for every later command. Each shell call holds that one command, with no quotes around the program path and no `cd`, variables, environment prefixes, pipes, redirects, heredocs or other commands. Save JSON in a private file and run `chmod 600` on it in separate calls, then pass `--input-file`. This route keeps the prompted workflow.
+- **Other hosts** — Use the host's own permission prompt to run each command outside its sandbox. The optional Codex services below do not run in the shell, so a request that only needs them can continue.
+
 - In **Antigravity Desktop on macOS**, run `doctor` in the unchanged host shell. Its `antigravity_preset` of `global-turbo`, `project-turbo` or `conversation-turbo` together with `active_mode=trusted-full-access` confirms Full access for this chat. This includes inherited Turbo. Keep the environment unchanged throughout. Never set a mode marker here. If the preset is missing or unverified, stop before dispatch.
 - Codex identifies Full access with `CODEX_PERMISSION_PROFILE=:danger-full-access`. For other hosts, only when the host explicitly identifies its session as Full access and provides no Codex profile, use `PARALLEL_PENS_MODE=full-access` on every invocation, including `doctor`. Never infer Full access from tool availability, a missing terminal, a pasted command or a failed approval.
 

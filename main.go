@@ -21,6 +21,7 @@ const help = `Parallel Pens
       [--trust-full-access | --disable-full-access]
   update [--trust-full-access | --disable-full-access]
   rollback | uninstall | version
+  sandbox claude [--remove]       Let Claude Code's shell sandbox run plans and reviews
   doctor                          Offline installation, client and permission checks
   doctor --online [CLIENT]        Check sign-in and model catalogs without model calls
   doctor --live HOST PEER --allow-billing    One synthetic plan request to PEER
@@ -134,6 +135,8 @@ func cli(args []string) (any, error) {
 		return diagnostics(args[1:])
 	case "install", "rollback", "uninstall", "update":
 		return manage(action, args[1:])
+	case "sandbox":
+		return sandboxCommand(args[1:])
 	case "serve":
 		if len(args) != 2 {
 			return nil, errors.New("select a service")
@@ -145,6 +148,9 @@ func cli(args []string) (any, error) {
 		}
 		if len(args) < 2 {
 			return nil, errors.New("select a task")
+		}
+		if err := requireState(); err != nil {
+			return nil, err
 		}
 		fam := args[2:]
 		if len(fam) > 0 && fam[0] == "--families" {
@@ -196,6 +202,9 @@ func cli(args []string) (any, error) {
 		if decision.mode == accessBlocked || decision != currentAccess() || (decision.session != "" && c.Host != "antigravity") {
 			return nil, errBlocked
 		}
+		if err = requireState(); err != nil {
+			return nil, err
+		}
 		var in Input
 		if err = input(*file, &in); err != nil {
 			return nil, err
@@ -218,6 +227,9 @@ func cli(args []string) (any, error) {
 			out["material"] = r.material()
 		}
 		return out, nil
+	}
+	if err := requireState(); err != nil {
+		return nil, err
 	}
 	if action == "finish" {
 		return Object{"closed": true}, finishRun(*id)
