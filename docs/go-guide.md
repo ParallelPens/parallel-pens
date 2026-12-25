@@ -61,7 +61,7 @@ For optional Codex services, add `--codex-plan` and/or `--codex-review` to an in
 - Run `./parallel-pens update` from a trusted replacement executable. Existing host and service selections carry forward. Updates never download or execute arbitrary URLs.
 - Run `./parallel-pens rollback` to restore the preceding batch of settings and links. Rolling back the first install restores the pre-install state.
 - Run `./parallel-pens uninstall` to restore the configuration from before the first installation. Old version directories and private journals remain available for recovery. Uninstallation does not delete user data.
-- Stop and inspect a conflict if a managed file has changed. The installer retains unrelated Codex preferences above an unchanged server section when it can prove the edit is safe. Other edits cause a conflict. It preflights all paths, saves the previous contents locally, atomically replaces individual files and uses a recovery journal across files. If interrupted, the next management command first completes the pending transaction and reports that outcome. Check the result before issuing another command.
+- Edit the text around the marked Parallel Pens sections freely. Updates, rollback and uninstall change only those sections. If a section itself was edited, the installer names the file and stops. Restore the section, or delete all of it and run `update` to add it again. It preflights all paths, saves the previous contents locally, atomically replaces individual files and uses a recovery journal across files. If interrupted, the next management command first completes the pending transaction and reports that outcome. Check the result before issuing another command.
 
 ## First plan
 
@@ -83,7 +83,7 @@ Use a private JSON file with `--input-file FILE` instead of stdin when needed. D
 | Stage | What to check |
 |---|---|
 | `parse` and `propose` | Supply only the entire direct user message. `parse` recognizes standalone commands and single affirmative requests with `*plan max discuss` or `*review max discuss`. Use the normalized `shortcut` and resolve any `scope_hint` locally. The hint is excluded from saved runs and peer requests. `propose` always requires separate confirmation. Neither command contacts a reviewer. |
-| `prepare` | Supply a neutral `brief`. For reviews add a prose `artifact` or explicit Git `files`. Optional `base`, tracked `source_dirs` and up to five `checks` refine the scope. Confirm scope before the CLI reads project files. Table runs require positive `rubric` weights totaling 100. |
+| `prepare` | Supply a neutral `brief`. For reviews add a prose `artifact` or explicit Git `files`. Optional `base`, tracked `source_dirs` and up to five `checks` refine the scope. Symlinks, large files and files with a possible credential in `source_dirs` are left out and listed under `skipped`. A file you name yourself stops preparation instead, with its name and the reason. Preparation reads only local Git data. In a partial clone, download the base version first. Confirm scope before the CLI reads project files. Table runs require positive `rubric` weights totaling 100. |
 | `material` | Inspect the frozen evidence before drafting. Shared evidence has a hard 240,000-byte UTF-8 limit. Check recipients and the actual rendered prompt in the transfer preview. |
 | `prefetch` and `first` | Optionally prefetch blind. Freeze `host_draft` before disclosing answers or metrics. Review tables require the host's `scores` and separate `host_plan`. |
 | `discuss` | With the flag, submit one neutral `claim` only if a disagreement affects the decision. |
@@ -95,7 +95,17 @@ Use a private JSON file with `--input-file FILE` instead of stdin when needed. D
 
 On macOS a restricted shell can select `--desktop` on `prepare` for file reads and on each sending stage. AppKit displays the exact JSON in a scrollable view with Cancel as the default. `doctor --check-window` constructs a large offline example without opening a visible prompt. Neither action grants permission to later stages.
 
-For terminal operation a human reviews the exact outgoing requests and enters a one-use confirmation at the controlling terminal. An unattended shell cannot supply consent on stdin. Each external stage requires fresh approval. For the optional Codex max discussion services, use the host's own prompted tool calls. The prepare step returns a preview. The subsequent `send_once` is bound to the ticket and the approved digest. The service trusts the host to enforce its prompt. Never host it in an environment that allows unapproved calls.
+For terminal operation a human reviews the exact outgoing requests and enters a one-use confirmation at the controlling terminal. An unattended shell cannot supply consent on stdin. Each external stage requires fresh approval. For the optional Codex max discussion services, use the host's own prompted tool calls. The prepare step returns a preview. The subsequent `send_once` is bound to the ticket and the approved digest. An approval after the five-minute limit sends nothing. Prepare again with the same text for a new preview. A wrong digest closes that stage. The service trusts the host to enforce its prompt. Never host it in an environment that allows unapproved calls.
+
+### Approving without a Mac window
+
+An agent's shell usually has no terminal, and only macOS has the approval window. On Linux and Windows, approve each sending stage yourself.
+
+1. Ask the agent to save its input in a private file and give you the full command, for example `parallel-pens first --run RUN --input-file FILE`.
+2. Run it in your own terminal. Check the recipients and content, then type the code.
+3. Ask the agent to run the same command. It returns the saved answers without sending anything again.
+
+A code review also asks before `prepare` reads project files. Run that command from the project folder. If there is no terminal, nothing is sent and the run stays open. If you decline, that stage is closed.
 
 ### Full access
 
@@ -120,7 +130,7 @@ The installer manages `~/.parallel-pens/full-access.json` privately. Run `parall
 
 ### Delivery and recovery
 
-An attempt starts as `unsent`. A policy or user refusal blocks dispatch. Immediately before launching clients the runner durably marks each selected attempt `unknown`. A validated response changes that peer to `received`. A crash, timeout or unconfirmed receipt can leave `unknown` even if no charge occurred. Reopening the stage with the same inputs reuses completed work. Only definitely unsent peers are eligible for a new transfer under the same authorization mode. Preserve partial results. Reconcile unknown outcomes with the account before explicitly starting any new request. Malformed ballots are excluded. A failed validation never triggers another purchase.
+An attempt starts as `unsent`. A policy or user refusal blocks dispatch. Immediately before launching clients the runner durably marks each selected attempt `unknown`. A complete answer changes that peer to `received`, with a `warning` if the client names another model. A client that never started returns to `unsent`. A crash, timeout or client error leaves `unknown` even if no charge occurred. `status` shows the likely cause without repeating client output. Reopening the stage with the same inputs reuses completed work. Only definitely unsent peers are eligible for a new transfer under the same authorization mode. Preserve partial results. Reconcile unknown outcomes with the account before explicitly starting any new request. Malformed ballots are excluded. A failed validation never triggers another purchase.
 
 ## Verification for contributors
 
@@ -138,10 +148,10 @@ The [offline workflow](../.github/workflows/tests.yml) uses Go alone. The last c
 |---|---|---|
 | Existing shortcuts and strict exclusions | `TestCommands`, `TestFrozenReference` compare 120 host and command combinations. `TestScopedDiscussions`, `TestDiscussionMentionsStayInactive` and `TestScopeHintStaysLocal` check scoped requests, exclusions and local handling. | Test direct user turn provenance in each real host. |
 | Frozen review scope and privacy | `TestSnapshotScope`, `TestEvidenceBoundary`, `TestReviewCompaction` and a byte comparison of changed, unchanged, deleted, added and UTF-8 source against Python. | Qualify actual Windows ACLs, links and Git paths. |
-| Installation and recovery | `TestInstalledBinary` runs the built binary in a temporary home with recording fixtures and without Python or Go on PATH. `TestMigration`, `TestRecoverInterruptedInstall` and `TestStagedUpgradeAndRollback` cover links and transactions. | Confirm upgrade from a signed public build on each native target. |
+| Installation and recovery | `TestEditsAroundSectionsSurvive` and `TestEditDuringInterruptedInstall` keep user edits. `TestInstalledBinary` runs the built binary in a temporary home with recording fixtures and without Python or Go on PATH. `TestMigration`, `TestRecoverInterruptedInstall` and `TestStagedUpgradeAndRollback` cover links and transactions. | Confirm upgrade from a signed public build on each native target. |
 | Client selection | `TestClientsAndUsage`, `TestCatalogRefreshAndChoice`, `TestPublishers`, `TestStaleBenchmarkCache`. | Verify fresh sign-in and endpoint changes using consenting accounts. |
 | Concurrent drafts, discussion and scoring | `TestApprovalAndPartialDelivery`, `TestBallots`, `TestPartialJudgeAndRecovery` and 12 seeded reference scores. | Exercise real host UI approvals separately. |
-| Replay, denial and uncertain delivery | `TestServiceBoundaries`, `TestExpiredPreviewAndDeniedPolicy`, `TestJournalOnRealClientTermination`, `TestRetryOnlyUnsent`. | Check host policy propagation in a fresh session. Full access delegates trust only after explicit opt-in. |
+| Replay, denial and uncertain delivery | `TestLateApprovalCanBePreparedAgain`, `TestServiceRespondsWhileSending`, `TestReceiptKeepsPaidAnswer`, `TestFailureReasons`, `TestAnswerSurvivesFailedSave`, `TestServiceBoundaries`, `TestExpiredPreviewAndDeniedPolicy`, `TestJournalOnRealClientTermination`, `TestRetryOnlyUnsent`. | Check host policy propagation in a fresh session. Full access delegates trust only after explicit opt-in. |
 | Full access | `TestFullAccessPolicy`, `TestUnattendedFullAccess`, `TestTrustedHosts` and `TestRunCannotChangeAuthority` exercise opt-in, local fixture clients, revocation, and blocked mode changes. On macOS, `TestAntigravity*` covers preset precedence, invalid settings and changes before dispatch. | Check the effective profile on each host. |
 | Artifact integrity | `TestReleaseSignature` exercises valid, modified and wrong-key fixtures. | Authenticate release keys and sign each actual release artifact. |
 

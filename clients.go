@@ -73,6 +73,39 @@ func fetch(url string) (string, error) {
 	}
 	return strings.TrimPrefix(string(b), "\ufeff"), nil
 }
+
+// Nothing left this machine. The attempt can be approved and sent again.
+var errNotSent = errors.New("client could not start, nothing sent")
+
+// Report a known cause in our own words. Client output can contain private text,
+// so never pass it on.
+var failureCauses = []struct {
+	pattern *regexp.Regexp
+	reason  string
+}{
+	{regexp.MustCompile(`(?i)(?:usage|rate|session|weekly|spend(?:ing)?|credit) limit|quota|too many requests|\b429\b|credit balance|resource_exhausted`), "usage limit reached"},
+	{regexp.MustCompile(`(?i)(?:unknown|unexpected|unrecognized|invalid) (?:option|argument|flag|value)|flag provided but not defined`), "the client rejected an option, check its version"},
+	{regexp.MustCompile(`(?i)not (?:logged|signed) in|/login|\b(?:log|sign) in\b|unauthori[sz]ed|unauthenticated|\b401\b|invalid api key`), "sign-in needed"},
+	{regexp.MustCompile(`(?i)model\b.{0,60}(?:not found|not exist|not available|unavailable|not supported)|(?:unknown|invalid|unsupported) model`), "model unavailable"},
+	{regexp.MustCompile(`(?i)overloaded|service unavailable|internal server error|\b(?:502|503|529)\b`), "provider unavailable"},
+	{regexp.MustCompile(`(?i)enotfound|econn[a-z]+|etimedout|dns|network|connection (?:refused|reset|error|failed)|could not connect`), "connection failed"},
+}
+
+func failureReason(stderr, stdout string) string {
+	for _, line := range strings.Split(stdout, "\n") {
+		if lower := strings.ToLower(line); strings.Contains(lower, "error") || strings.Contains(lower, "fail") {
+			stderr += "\n" + line
+		}
+	}
+	for _, cause := range failureCauses {
+		if cause.pattern.MatchString(stderr) {
+			return cause.reason
+		}
+	}
+	return ""
+}
+func tail(s string, n int) string { return s[max(0, len(s)-n):] }
+
 func clientRun(dir, path, input string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -82,13 +115,42 @@ func clientRun(dir, path, input string, timeout time.Duration, args ...string) (
 	cmd.WaitDelay = 3 * time.Second
 	output := &capBuffer{max: 4 << 20}
 	cmd.Stdout = output
-	if err := runClient(cmd); err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", errors.New("client failed or output exceeded limit")
+	// Use a file, not a pipe. A helper that keeps a pipe open would turn a
+	// successful answer into an error.
+	if notes, err := os.CreateTemp("", "pens-client-"); err == nil {
+		defer os.Remove(notes.Name())
+		defer notes.Close()
+		cmd.Stderr = notes
 	}
-	return output.String(), nil
+	err := runClient(cmd)
+	if err == nil {
+		return output.String(), nil
+	}
+	if cmd.Process == nil {
+		return "", errNotSent
+	}
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("client timed out after %s", timeout)
+	}
+	if output.full {
+		return "", errors.New("client output too large")
+	}
+	message := ""
+	if notes, ok := cmd.Stderr.(*os.File); ok {
+		if size, err := notes.Seek(0, io.SeekEnd); err == nil {
+			b := make([]byte, min(size, 8<<10))
+			n, _ := notes.ReadAt(b, size-int64(len(b)))
+			message = string(b[:n])
+		}
+	}
+	reason := failureReason(message, tail(output.String(), 8<<10))
+	if reason == "" {
+		reason = "no recognized cause"
+	}
+	if code := cmd.ProcessState.ExitCode(); code > 0 {
+		return "", fmt.Errorf("client failed: %s (exit code %d)", reason, code)
+	}
+	return "", fmt.Errorf("client failed: %s", reason)
 }
 
 type Catalog struct {
@@ -160,20 +222,28 @@ func refresh(tool string) (map[string][]string, error) {
 	}
 	return models, nil
 }
-func catalog(tool string) (map[string][]string, error) {
-	if err := privateDir(dataPath("catalogs")); err != nil {
-		return nil, err
+
+var refreshCatalog = refresh
+
+// The Claude list comes from a public page, so Claude can work while the page
+// cannot be reached. Reuse an old list for up to a week and tell the user.
+func catalog(tool string) (models map[string][]string, note string, err error) {
+	if err = privateDir(dataPath("catalogs")); err != nil {
+		return nil, "", err
 	}
 	p := dataPath("catalogs", tool+".json")
 	var cache Catalog
-	if loadFile(p, &cache) == nil && cache.Models != nil && recent(cache.Checked) {
-		return cache.Models, nil
+	cached := loadFile(p, &cache) == nil && cache.Models != nil
+	if cached && recent(cache.Checked) {
+		return cache.Models, "", nil
 	}
-	models, err := refresh(tool)
-	if err != nil {
-		return nil, err
+	if models, err = refreshCatalog(tool); err != nil {
+		if age := now().Sub(cache.Checked); tool == "claude" && cached && age >= 0 && age < 7*24*time.Hour {
+			return cache.Models, "Model list from " + cache.Checked.UTC().Format("2 January 2006") + ", the current list is unavailable", nil
+		}
+		return nil, "", err
 	}
-	return models, save(p, Catalog{now(), models})
+	return models, "", save(p, Catalog{now(), models})
 }
 func recent(t time.Time) bool { age := now().Sub(t); return age >= 0 && age < 24*time.Hour }
 func versionParts(v string) []int {
@@ -225,7 +295,7 @@ func resolve(p Peer, choice Choice) (Peer, error) {
 	if p.Model != "" {
 		return p, nil
 	}
-	models, err := catalog(p.Tool)
+	models, note, err := catalog(p.Tool)
 	if err != nil {
 		return p, err
 	}
@@ -233,20 +303,28 @@ func resolve(p Peer, choice Choice) (Peer, error) {
 		cp := p
 		cp.Family = choice.Family
 		if id, e := selectModel(cp, models); e == nil && !(p.Tool == "claude" && prefs.Families[cp.Family] != "claude") && !(p.Effort == "medium" && (cp.Family == "sol" || cp.Family == "opus")) {
-			cp.Selection = choice.Evidence
+			cp.Selection = joined(choice.Evidence, note)
 			cp.Model = id
 			return cp, nil
 		}
 		p.Selection = "Unverified choice, retained preset"
 	}
+	p.Selection = joined(p.Selection, note)
 	p.Model, err = selectModel(p, models)
 	return p, err
+}
+func joined(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + ". " + b
 }
 
 type Response struct {
 	Peer
 	Answer   string             `json:"answer,omitempty"`
 	Reported string             `json:"reported_model,omitempty"`
+	Warning  string             `json:"warning,omitempty"`
 	Usage    map[string]float64 `json:"usage,omitempty"`
 }
 
@@ -276,27 +354,56 @@ func usage(tool string, record Object) map[string]float64 {
 	}
 	return out
 }
+
+// Clients add a release date or a context size to the same model's ID.
+var modelDetail = regexp.MustCompile(`(?:[-@]20\d{6})?(?:\[[a-z0-9]+\])?$`)
+
+func sameModel(a, b string) bool {
+	return modelDetail.ReplaceAllString(a, "") == modelDetail.ReplaceAllString(b, "")
+}
+
+// An answer is already paid for. Keep it when the client names another model
+// and say so. Reject only missing, failed or ambiguous answers.
 func receipt(p Peer, data, result string) (Response, error) {
 	bad := errors.New("incomplete or conflicting client receipt")
 	r := Response{Peer: p}
 	var record Object
+	var reported []string
+	note := func(id string) {
+		if id != "" {
+			reported = append(reported, id)
+		}
+	}
 	if p.Tool == "claude" {
-		if json.Unmarshal([]byte(data), &record) != nil || record["is_error"] == true {
-			return r, bad
+		if json.Unmarshal([]byte(data), &record) != nil {
+			return Response{}, bad
+		}
+		if record["is_error"] == true {
+			if reason := failureReason(str(record["result"]), ""); reason != "" {
+				return Response{}, errors.New("client failed: " + reason)
+			}
+			return Response{}, errors.New("client reported an error")
 		}
 		r.Answer = str(record["result"])
-		r.Reported = str(record["model"])
+		note(str(record["model"]))
+		// Helpers can use other families. A helper of the same family does not
+		// matter as long as the requested model was also used.
 		used, _ := record["modelUsage"].(Object)
+		var family []string
 		for id := range used {
 			if strings.HasPrefix(id, "claude-"+p.Family+"-") {
-				if r.Reported != "" && r.Reported != id {
-					return Response{}, bad
-				}
-				r.Reported = id
+				family = append(family, id)
 			}
 		}
-		if r.Reported == "" {
-			return Response{}, bad
+		slices.Sort(family)
+		if i := slices.IndexFunc(family, func(id string) bool { return sameModel(id, p.Model) }); i >= 0 {
+			family = family[i : i+1]
+		}
+		for _, id := range family {
+			note(id)
+		}
+		if len(reported) == 0 {
+			r.Warning = "client did not confirm its model"
 		}
 	} else {
 		for _, s := range strings.Split(data, "\n") {
@@ -310,12 +417,7 @@ func receipt(p Peer, data, result string) (Response, error) {
 			if p.Tool == "codex" {
 				typ := str(event["type"])
 				if typ == "turn.started" || typ == "turn.completed" {
-					if model := str(event["model"]); model != "" {
-						if r.Reported != "" && r.Reported != model {
-							return Response{}, bad
-						}
-						r.Reported = model
-					}
+					note(str(event["model"]))
 				}
 				if typ == "turn.completed" {
 					record = event
@@ -324,7 +426,7 @@ func receipt(p Peer, data, result string) (Response, error) {
 			} else {
 				if event["event"] == "init" {
 					init, _ := event["init"].(Object)
-					r.Reported = str(init["model"])
+					note(str(init["model"]))
 				}
 				if event["event"] == "result" {
 					if record != nil {
@@ -332,21 +434,25 @@ func receipt(p Peer, data, result string) (Response, error) {
 					}
 					record, _ = event["result"].(Object)
 					if record["status"] != "SUCCESS" {
-						return Response{}, bad
+						return Response{}, errors.New("client did not report success")
 					}
-					if m := str(record["model"]); m != "" {
-						if r.Reported != "" && r.Reported != m {
-							return Response{}, bad
-						}
-						r.Reported = m
-					}
+					note(str(record["model"]))
 					r.Answer = str(record["response"])
 				}
 			}
 		}
 	}
-	if !nonempty(r.Answer) || record == nil || r.Reported != "" && r.Reported != p.Model {
+	if !nonempty(r.Answer) || record == nil {
 		return Response{}, bad
+	}
+	for _, id := range reported {
+		if r.Reported == "" || !sameModel(id, p.Model) {
+			r.Reported = id
+		}
+		if !sameModel(id, p.Model) {
+			r.Warning = fmt.Sprintf("client reported %q instead of the requested %s", tail(id, 80), p.Model)
+			break
+		}
 	}
 	r.Usage = usage(p.Tool, record)
 	r.Answer = strings.TrimSpace(r.Answer)
@@ -355,12 +461,12 @@ func receipt(p Peer, data, result string) (Response, error) {
 func invoke(p Peer, prompt string, timeout time.Duration) (Response, error) {
 	dir, err := os.MkdirTemp("", "pens-peer-")
 	if err != nil {
-		return Response{}, err
+		return Response{}, fmt.Errorf("%w: %v", errNotSent, err)
 	}
 	defer os.RemoveAll(dir)
 	cli, err := executable(p.Tool)
 	if err != nil {
-		return Response{}, err
+		return Response{}, fmt.Errorf("%w: %v", errNotSent, err)
 	}
 	var args []string
 	switch p.Tool {

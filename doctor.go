@@ -140,10 +140,8 @@ func installationHealth() Object {
 			if want == actual {
 				return
 			}
-			if path == filepath.Join(codexHome(), "config.toml") {
-				if _, safe := configPreamble(want, actual, want); safe {
-					return
-				}
+			if edited, missing := drift(want.Body, actual.Body); actual.Kind == "file" && hasSection(want.Body) && !edited && !missing {
+				return
 			}
 		}
 		issues = append(issues, label+" missing, changed or inaccessible")

@@ -43,7 +43,8 @@ type Run struct {
 	Delegated           bool   `json:"trusted_full_access,omitempty"`
 	DesktopSession      string `json:"desktop_session,omitempty"`
 	Created             time.Time
-	Evidence            Evidence `json:"-"`
+	Evidence            Evidence          `json:"-"`
+	Skipped             map[string]string `json:"skipped,omitempty"`
 	Auto                map[string]Choice
 	Draft               *Submission
 	Stages              map[string]*Round
@@ -56,11 +57,11 @@ func prepare(c Command, in Input) (*Run, error) {
 	if d.mode == accessBlocked || (d.session != "" && c.Host != "antigravity") {
 		return nil, errBlocked
 	}
-	packet, err := prepareEvidence(&c, in)
+	packet, skipped, err := collectEvidence(&c, in)
 	if err != nil {
 		return nil, err
 	}
-	r := &Run{Delegated: d.mode == delegated, DesktopSession: d.session, Command: c, Created: now(), ID: token(), Hash: hash([]byte(packet)), Packet: packet, Auto: in.Auto, Stages: map[string]*Round{}}
+	r := &Run{Delegated: d.mode == delegated, DesktopSession: d.session, Command: c, Created: now(), ID: token(), Hash: hash([]byte(packet)), Packet: packet, Skipped: skipped, Auto: in.Auto, Stages: map[string]*Round{}}
 	if err = decode([]byte(packet), &r.Evidence); err != nil {
 		return nil, err
 	}
@@ -75,7 +76,11 @@ func prepare(c Command, in Input) (*Run, error) {
 	return r, r.save()
 }
 func (r *Run) summary() Object {
-	return Object{"run": r.ID, "trusted_full_access": r.Delegated, "peers": r.Peers, "scope": scope(r.Packet), "packet_sha256": r.Hash, "guidance": r.Guidance}
+	out := Object{"run": r.ID, "trusted_full_access": r.Delegated, "peers": r.Peers, "scope": scope(r.Packet), "packet_sha256": r.Hash, "guidance": r.Guidance}
+	if len(r.Skipped) > 0 {
+		out["skipped"] = r.Skipped
+	}
+	return out
 }
 func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 	if !slices.Contains([]string{"first", "prefetch", "discuss", "rank", "score"}, stage) {
@@ -331,6 +336,9 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		a.Duration = now().Sub(a.Started).Seconds()
 		if done.err != nil {
 			a.Error = done.err.Error()
+			if errors.Is(done.err, errNotSent) {
+				a.Status, a.Started, a.Duration, a.Bytes = "unsent", time.Time{}, 0, 0
+			}
 		} else if done.answer.Peer != a.Peer || !nonempty(done.answer.Answer) || len(done.answer.Answer) > 1<<20 {
 			a.Error = "unconfirmed client response"
 		} else {
@@ -340,13 +348,23 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 				a.Assessment = assess(a.Answer, r.Evidence.Rubric)
 			}
 		}
-		if err := r.save(); err != nil {
-			saveErr = err
-		}
+		// Every save writes the whole run, so a later success repairs an earlier failure.
+		saveErr = r.save()
 	}
 	wg.Wait()
-	return saveErr
+	if saveErr != nil {
+		time.Sleep(200 * time.Millisecond)
+		saveErr = r.save()
+	}
+	if saveErr != nil {
+		return fmt.Errorf("%w: %v", errUnsaved, saveErr)
+	}
+	return nil
 }
+
+// The run in memory still holds the answers. Callers must return them.
+var errUnsaved = errors.New("answers arrived but could not be saved, so later commands will report unknown delivery")
+
 func (r *Run) result(action string) (any, error) {
 	if action == "prefetch" {
 		return Object{"ready": true}, nil
@@ -398,7 +416,7 @@ func (r *Run) material() json.RawMessage { return json.RawMessage(r.Packet) }
 // lock file while it is open, so release it before removing the directory.
 // A concurrent openRun can no longer load or dispatch the retired run.
 func finishRun(id string) error {
-	r, unlock, err := openRun(id)
+	r, unlock, err := loadRun(id)
 	if err != nil {
 		return err
 	}
@@ -430,7 +448,14 @@ func (r *Run) redacted() Object {
 	for _, stage := range strings.Fields("first discuss rank score") {
 		if s := r.Stages[stage]; s != nil {
 			for _, a := range s.Attempts {
-				statuses[fmt.Sprintf("%s/%s", stage, a.Family)] = Object{"status": a.Status, "model": a.Model, "started": a.Started}
+				row := Object{"status": a.Status, "model": a.Model, "started": a.Started}
+				if a.Error != "" {
+					row["error"] = a.Error
+				}
+				if a.Warning != "" {
+					row["warning"] = a.Warning
+				}
+				statuses[fmt.Sprintf("%s/%s", stage, a.Family)] = row
 			}
 		}
 	}

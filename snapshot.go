@@ -34,15 +34,30 @@ func safeName(name string) bool {
 	}
 	return true
 }
+
+// Variables that make Git use another repository, index or pathspec style.
+var gitOverrides = strings.Fields("GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX GIT_GRAFT_FILE GIT_SHALLOW_FILE GIT_REPLACE_REF_BASE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS")
+
+// Read only what is already on this machine. Older Git versions ignore
+// GIT_NO_LAZY_FETCH, so no transport protocol is allowed either.
+func gitEnvironment() []string {
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(gitOverrides, strings.ToUpper(name))
+	})
+	return append(env, "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+}
 func git(dir, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	prefix := []string{"--no-pager"}
+	// A repository can configure a monitor program. Reading evidence must not run it.
+	prefix := []string{"--no-pager", "-c", "core.fsmonitor=false"}
 	if args[0] != "check-ignore" {
 		prefix = append(prefix, "--literal-pathspecs")
 	}
 	cmd := exec.CommandContext(ctx, "git", append(prefix, args...)...)
 	cmd.Dir = dir
+	cmd.Env = gitEnvironment()
 	cmd.Stdin = strings.NewReader(input)
 	var buf capBuffer
 	buf.max = 16 << 20
@@ -87,12 +102,12 @@ func readVersion(root *os.Root, name string) (fileVersion, error) {
 			return fileVersion{}, nil
 		}
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return fileVersion{}, errors.New("unreadable path or symlink")
+			return fileVersion{}, errors.New("symlink or unreadable path")
 		}
 		st = info
 	}
 	if !st.Mode().IsRegular() || st.Size() > limit {
-		return fileVersion{}, errors.New("unsupported file or size")
+		return fileVersion{}, fmt.Errorf("not a regular file or over %d bytes", limit)
 	}
 	f, err := root.Open(name)
 	if err != nil {
@@ -105,7 +120,7 @@ func readVersion(root *os.Root, name string) (fileVersion, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(b) > limit || sensitive(string(b)) {
-		return fileVersion{}, errors.New("binary, oversized or sensitive file")
+		return fileVersion{}, errors.New("binary, oversized or possible credential")
 	}
 	mode := "100644"
 	if st.Mode()&0111 != 0 {
@@ -113,18 +128,18 @@ func readVersion(root *os.Root, name string) (fileVersion, error) {
 	}
 	return fileVersion{mode, string(b), st}, nil
 }
-func snapshot(e *Evidence, in Input) error {
+func snapshot(e *Evidence, in Input) (map[string]string, error) {
 	raw, err := git("", "", "rev-parse", "--show-toplevel")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dir, err := filepath.EvalSymlinks(strings.TrimRight(raw, "\r\n"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer root.Close()
 	base := in.Base
@@ -135,7 +150,7 @@ func snapshot(e *Evidence, in Input) error {
 	if err != nil {
 		all, fail := git(dir, "", "rev-list", "--all", "--max-count=1")
 		if in.Base != "" || fail != nil || all != "" {
-			return errors.New("invalid Git base")
+			return nil, errors.New("invalid Git base")
 		}
 	}
 	e.Tree = strings.TrimSpace(ref)
@@ -143,22 +158,25 @@ func snapshot(e *Evidence, in Input) error {
 	names := slices.Clone(in.Files)
 	explicit := map[string]bool{}
 	for _, n := range names {
-		if !safeName(n) || explicit[n] {
-			return errors.New("duplicate or excluded file")
+		if explicit[n] {
+			return nil, fmt.Errorf("%q is listed twice", n)
+		}
+		if !safeName(n) {
+			return nil, fmt.Errorf("%q is excluded by name or is not a plain path from the repository root", n)
 		}
 		explicit[n] = true
 	}
 	if len(names) == 0 {
-		return errors.New("empty file list")
+		return nil, errors.New("empty file list")
 	}
 	more := map[string]bool{}
 	for _, d := range in.Dirs {
 		if d != "." && !safeName(d) {
-			return errors.New("invalid source directory")
+			return nil, fmt.Errorf("invalid source directory %q", d)
 		}
 		st, err := root.Lstat(d)
 		if err != nil || !st.IsDir() {
-			return errors.New("missing source directory or symlink")
+			return nil, fmt.Errorf("source directory %q is missing or a symlink. Paths start at the repository root", d)
 		}
 		commands := [][]string{{"ls-files", "--cached", "-z", "--", d}}
 		if e.Tree != "" {
@@ -167,7 +185,7 @@ func snapshot(e *Evidence, in Input) error {
 		for _, args := range commands {
 			data, err := git(dir, "", args...)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			for _, n := range strings.Split(data, "\x00") {
 				if !explicit[n] && safeName(n) && strings.Contains(extensions, " "+strings.ToLower(path.Ext(n))+" ") {
@@ -184,34 +202,44 @@ func snapshot(e *Evidence, in Input) error {
 	names = append(names, extra...)
 	skip, err := ignored(dir, names)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for n := range explicit {
 		if skip[n] {
-			return errors.New("ignored path")
+			return nil, fmt.Errorf("%q is ignored by Git", n)
 		}
 	}
 	names = slices.DeleteFunc(names, func(n string) bool { return skip[n] })
 	var batch map[string]fileVersion
+	var unusable map[string]string
 	var patches []string
 	versions := map[string]fileVersion{}
+	skipped := map[string]string{}
 	total := 0
 	for i, n := range names {
 		if i%64 == 0 {
-			batch, err = readBatch(dir, e.Tree, names[i:min(i+64, len(names))])
+			batch, unusable, err = readBatch(dir, e.Tree, names[i:min(i+64, len(names))])
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		current, err := readVersion(root, n)
+		old := batch[n]
+		reason := unusable[n]
 		if err != nil {
-			return err
+			reason = err.Error()
+		} else if reason == "" && old.mode == "" && current.mode == "" {
+			reason = "missing. Paths start at the repository root"
+		}
+		if reason != "" {
+			if explicit[n] {
+				return nil, fmt.Errorf("%s: %s", n, reason)
+			}
+			// One unsuitable neighbor must not stop the review of the named files.
+			skipped[n] = reason
+			continue
 		}
 		versions[n] = current
-		old := batch[n]
-		if old.mode == "" && current.mode == "" {
-			return errors.New("missing file")
-		}
 		if current.mode != "" {
 			e.Source[n] = current.body
 			e.Order = append(e.Order, n)
@@ -219,7 +247,7 @@ func snapshot(e *Evidence, in Input) error {
 		patch := unified(n, old, current)
 		total += len(current.body) + len(patch)
 		if total > limit {
-			return errors.New("scope exceeds packet limit")
+			return nil, fmt.Errorf("scope exceeds %d bytes at %s. Choose fewer files or smaller source directories", limit, n)
 		}
 		if patch != "" {
 			patches = append(patches, patch)
@@ -228,15 +256,15 @@ func snapshot(e *Evidence, in Input) error {
 	e.Diff = strings.Join(patches, "\n")
 	again, err := ignored(dir, names)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for n, v := range versions {
 		after, err := readVersion(root, n)
 		if err != nil || again[n] || v.mode != after.mode || v.body != after.body || v.info != nil && (!os.SameFile(after.info, v.info) || !v.info.ModTime().Equal(after.info.ModTime())) {
-			return errors.New("file changed while freezing evidence")
+			return nil, fmt.Errorf("%s changed while freezing evidence", n)
 		}
 	}
-	return nil
+	return skipped, nil
 }
 func lines(s string) []string {
 	a := strings.SplitAfter(s, "\n")
@@ -304,14 +332,15 @@ func unified(n string, a, b fileVersion) string {
 
 // Batch only explicitly scoped, non-ignored paths. Verify the object identifier
 // and exact byte count before splitting the next record from the stream.
-func readBatch(dir, base string, names []string) (map[string]fileVersion, error) {
+func readBatch(dir, base string, names []string) (map[string]fileVersion, map[string]string, error) {
 	out := map[string]fileVersion{}
+	unusable := map[string]string{}
 	if base == "" {
-		return out, nil
+		return out, unusable, nil
 	}
 	tree, err := git(dir, "", append([]string{"ls-tree", "-zl", base, "--"}, names...)...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	type entry struct {
 		name, mode, id string
@@ -325,37 +354,47 @@ func readBatch(dir, base string, names []string) (map[string]fileVersion, error)
 		}
 		meta, n, ok := strings.Cut(record, "\t")
 		fields := strings.Fields(meta)
-		if !ok || !slices.Contains(names, n) || len(fields) != 4 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
-			return nil, errors.New("invalid baseline entry")
+		if !ok || !slices.Contains(names, n) || len(fields) != 4 {
+			return nil, nil, errors.New("invalid baseline entry")
+		}
+		if fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" {
+			unusable[n] = "symlink or submodule in the base version"
+			continue
 		}
 		size, err := strconv.Atoi(fields[3])
-		if err != nil || size < 0 || size > limit {
-			return nil, errors.New("invalid Git blob size")
+		if err != nil {
+			unusable[n] = "the base version is not on this computer. Let Git download it first, for example with git diff BASE -- FILE"
+			continue
+		}
+		if size < 0 || size > limit {
+			unusable[n] = fmt.Sprintf("base version over %d bytes", limit)
+			continue
 		}
 		entries = append(entries, entry{n, fields[0], fields[2], size})
 		ids.WriteString(fields[2] + "\n")
 	}
 	if len(entries) == 0 {
-		return out, nil
+		return out, unusable, nil
 	}
 	stream, err := git(dir, ids.String(), "cat-file", "--batch")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, v := range entries {
 		head, rest, ok := strings.Cut(stream, "\n")
 		if !ok || head != fmt.Sprintf("%s blob %d", v.id, v.size) || len(rest) <= v.size || rest[v.size] != '\n' {
-			return nil, errors.New("inconsistent Git blob")
+			return nil, nil, errors.New("inconsistent Git blob")
 		}
 		body := rest[:v.size]
 		if sensitive(body) {
-			return nil, errors.New("binary or possible credential in baseline")
+			unusable[v.name] = "binary or possible credential in the base version"
+		} else {
+			out[v.name] = fileVersion{v.mode, body, nil}
 		}
-		out[v.name] = fileVersion{v.mode, body, nil}
 		stream = rest[v.size+1:]
 	}
 	if stream != "" {
-		return nil, errors.New("extra Git data")
+		return nil, nil, errors.New("extra Git data")
 	}
-	return out, nil
+	return out, unusable, nil
 }

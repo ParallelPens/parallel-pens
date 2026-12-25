@@ -47,6 +47,8 @@ Then send the following as a message on its own:
 *review codex
 ```
 
+Approve the request when asked. On macOS a window appears. On Linux and Windows the host gives you a command to [approve in your own terminal](docs/go-guide.md#approving-without-a-mac-window).
+
 Look for an actual Codex response and the host's explanation of what changed. A useful finding for this example is that deletion should follow confirmation of a successful, complete upload. The host reports unavailable reviewers and any partial result. One named reviewer costs one external model call for a successful plain review.
 
 ## Compare proposed fixes
@@ -107,7 +109,7 @@ Send `*plan max discuss table` as the whole message. Each reviewer drafts indepe
 
 The [model preferences](skills/cross-model/models.json) define the flagship families. Use `max` with `discuss` and/or `table`. Use a separate shortcut for an explicit reviewer or for benchmark-based selection with `auto`.
 
-**When models refresh.** The first shortcut that calls a reviewer after its 24-hour cache expires refreshes that provider’s catalog. Ordinary chat messages do not trigger a lookup. Codex and Antigravity use their signed-in CLI catalogs. Claude uses the current API IDs from Anthropic, requests an exact release and checks Claude Code’s response for that ID. Fable 5.2 is the configured minimum. A newer listed Fable is picked up on refresh. If a lookup fails or Claude Code cannot confirm the release, the other reviewer can still finish. Discussion and scoring keep the same judges within a run. Only `auto` consults benchmark rankings. [Anthropic model catalog](https://platform.claude.com/docs/en/models/overview)
+**When models refresh.** The first shortcut that calls a reviewer after its 24-hour cache expires refreshes that provider’s catalog. Ordinary chat messages do not trigger a lookup. Codex and Antigravity use their signed-in CLI catalogs. Claude uses the current API IDs from Anthropic, requests an exact release and checks Claude Code’s response for that ID. If the response names another release, the answer is kept with a warning. Fable 5.2 is the configured minimum. A newer listed Fable is picked up on refresh. If Anthropic’s page cannot be reached, a list of up to seven days old is used and the preview says so. If another lookup fails, the other reviewer can still finish. Discussion and scoring keep the same judges within a run. Only `auto` consults benchmark rankings. [Anthropic model catalog](https://platform.claude.com/docs/en/models/overview)
 
 **Verified December 10, 2026.** Both shortcuts prepared the expected external pair through each of the three installed hosts’ skill paths. A live Codex-hosted `*plan max discuss table` fixture completed drafting, discussion, blind ranking and final scoring. Claude Code 2.1.341 reported `claude-fable-5-2` and Antigravity reported `gemini-4-neon-xhigh` in all four rounds. The final comparison included all three originals and the combined plan.
 

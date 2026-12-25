@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -55,33 +56,54 @@ func input(file string, target any) error {
 	return decode(data, target)
 }
 
-// Never read consent from the JSON request, a command line switch or a file.
-// This terminal flow is for a user-run CLI, not full-access agents.
-func confirm(description string) error {
-	if access() != prompted {
-		return errBlocked
-	}
-	f, err := os.Open(tty)
+// The user saw the request and said no, which is final. Failing to ask is not a
+// refusal. The request stays unsent and still needs its own approval.
+var errDeclined = errors.New("blocked by user, nothing sent")
+
+var openTerminal = func() (io.ReadCloser, io.WriteCloser, error) {
+	in, err := os.Open(tty)
 	if err != nil {
-		return errors.New("blocked before dispatch: a trusted terminal or native prompt is required")
+		return nil, nil, err
 	}
-	defer f.Close()
 	output := tty
 	if suffix != "" {
 		output = "CONOUT$"
 	}
 	out, err := os.OpenFile(output, os.O_WRONLY, 0)
 	if err != nil {
-		return err
+		in.Close()
+		return nil, nil, err
 	}
+	return in, out, nil
+}
+
+func noTerminal() error {
+	hint := "Run this command in your own terminal"
+	if runtime.GOOS == "darwin" {
+		hint = "Add --desktop to approve in a window, or run this command in your own terminal"
+	}
+	return errors.New("no terminal to ask for approval, nothing sent. " + hint)
+}
+
+// Never read consent from the JSON request, a command line switch or a file.
+// This terminal flow is for a user-run CLI, not full-access agents.
+func confirm(description string) error {
+	if access() != prompted {
+		return errBlocked
+	}
+	in, out, err := openTerminal()
+	if err != nil {
+		return noTerminal()
+	}
+	defer in.Close()
 	defer out.Close()
 	code := token()[:8]
 	if _, err = fmt.Fprintf(out, "\nParallel Pens · %s\nEnter %s to authorize this action once, or press Return to cancel.\n", description, code); err != nil {
-		return err
+		return noTerminal()
 	}
-	line, err := bufio.NewReader(f).ReadString('\n')
+	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != code {
-		return errors.New("blocked by user, nothing sent")
+		return errDeclined
 	}
 	return nil
 }
@@ -232,17 +254,30 @@ func cli(args []string) (any, error) {
 	}
 	if len(preview.Calls) > 0 {
 		if err = authorize("Send these requests? Usage may be billed.", preview); err != nil {
-			return nil, errors.Join(err, r.block(preview))
+			if errors.Is(err, errDeclined) || errors.Is(err, errBlocked) {
+				err = errors.Join(err, r.block(preview))
+			}
+			return nil, err
 		}
-		if err = engine.dispatch(r, preview, preview.Digest); err != nil {
+		err = engine.dispatch(r, preview, preview.Digest)
+		// Early answers stay hidden until the host draft is saved.
+		if err != nil && (action == "prefetch" || !errors.Is(err, errUnsaved)) {
 			return nil, err
 		}
 	}
-	return r.result(action)
+	value, failed := r.result(action)
+	if failed != nil {
+		return nil, errors.Join(err, failed)
+	}
+	return value, err
 }
 func main() {
 	value, err := cli(os.Args[1:])
 	if err != nil {
+		// Paid answers go to standard output even if saving them failed.
+		if errors.Is(err, errUnsaved) && value != nil {
+			_ = json.NewEncoder(os.Stdout).Encode(value)
+		}
 		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+" error:", err)
 		os.Exit(1)
 	}

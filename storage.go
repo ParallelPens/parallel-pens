@@ -13,11 +13,13 @@ import (
 
 type capBuffer struct {
 	bytes.Buffer
-	max int
+	max  int
+	full bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
 	if b.Len()+len(p) > b.max {
+		b.full = true
 		return 0, errors.New("output too large")
 	}
 	return b.Buffer.Write(p)
@@ -90,6 +92,19 @@ var validID = regexp.MustCompile("^[0-9a-f]{48}$")
 
 func runDir(id string) string { return dataPath("runs", id) }
 func openRun(id string) (*Run, func(), error) {
+	r, unlock, err := loadRun(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = screen(r.Evidence); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return r, unlock, nil
+}
+
+// Load without screening. Only finish may use a run that openRun rejects.
+func loadRun(id string) (*Run, func(), error) {
 	if !validID.MatchString(id) {
 		return nil, nil, errors.New("invalid run ID")
 	}
@@ -112,10 +127,6 @@ func openRun(id string) (*Run, func(), error) {
 		return nil, nil, errors.New("invalid frozen packet")
 	}
 	if err = decode([]byte(r.Packet), &r.Evidence); err != nil {
-		unlock()
-		return nil, nil, err
-	}
-	if err = screen(r.Evidence); err != nil {
 		unlock()
 		return nil, nil, err
 	}
