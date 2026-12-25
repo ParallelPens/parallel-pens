@@ -93,7 +93,7 @@ Use a private JSON file with `--input-file FILE` instead of stdin when needed. D
 
 ### Consent and delivery
 
-On macOS a restricted shell can select `--desktop` on `prepare` for file reads and on each sending stage. AppKit displays the exact JSON in a scrollable view with Cancel as the default. `doctor --check-window` constructs a large offline example without opening a visible prompt. Neither action grants permission to later stages.
+On macOS a restricted shell can select `--desktop` on `prepare` for file reads and on each sending stage. AppKit displays the exact JSON in a scrollable view with Cancel as the default. The window closes as soon as you answer. Replies can then take up to eight minutes, so keep the host open until they arrive. `doctor --check-window` constructs a large offline example without opening a visible prompt. Neither action grants permission to later stages.
 
 For terminal operation a human reviews the exact outgoing requests and enters a one-use confirmation at the controlling terminal. An unattended shell cannot supply consent on stdin. Each external stage requires fresh approval. For the optional Codex max discussion services, use the host's own prompted tool calls. The prepare step returns a preview. The subsequent `send_once` is bound to the ticket and the approved digest. An approval after the five-minute limit sends nothing. Prepare again with the same text for a new preview. A wrong digest closes that stage. The service trusts the host to enforce its prompt. Never host it in an environment that allows unapproved calls.
 
@@ -156,6 +156,8 @@ The [offline workflow](../.github/workflows/tests.yml) uses Go alone. The last c
 | Artifact integrity | `TestReleaseSignature` exercises valid, modified and wrong-key fixtures. | Authenticate release keys and sign each actual release artifact. |
 
 The optional `penslive` test requires explicit permission for six potentially billed high-effort planning or review calls per trial. It uses a fixed synthetic timer question, a new private receipt directory and the real clients. Each host selection invokes its two peers. The harness does not exercise the desktop UI. Never enable that test in CI or repeat an uncertain delivery automatically.
+
+On a Mac, `PENS_WINDOW=1 go test -count=1 -run TestAnsweredWindowIsGone .` opens two real approval windows with synthetic text, answers them itself and sends nothing.
 
 ## Building release archives
 

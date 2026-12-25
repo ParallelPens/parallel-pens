@@ -62,8 +62,24 @@ func desktopConfirm(title, details string, check bool) error {
 		return nil
 	}
 	app.Send(sel("activateIgnoringOtherApps:"), true)
-	if alert.Send(sel("runModal")) != 1001 {
+	answer := alert.Send(sel("runModal"))
+	dismiss(app, alert.Send(sel("window")))
+	if answer != 1001 {
 		return errDeclined
 	}
 	return nil
+}
+
+// Sending blocks this thread for minutes and macOS needs it to take the window
+// down. Without this the answered window stays up as a frozen app in front of
+// the host, and quitting the host to escape it loses the paid replies.
+func dismiss(app, window objc.ID) {
+	sel := objc.RegisterName
+	window.Send(sel("setAnimationBehavior:"), 2) // NSWindowAnimationBehaviorNone
+	window.Send(sel("orderOut:"), 0)
+	app.Send(sel("hide:"), 0)                // gives focus back to the host
+	app.Send(sel("setActivationPolicy:"), 2) // NSApplicationActivationPolicyProhibited
+	loop := objc.ID(objc.GetClass("NSRunLoop")).Send(sel("currentRunLoop"))
+	soon := objc.ID(objc.GetClass("NSDate")).Send(sel("dateWithTimeIntervalSinceNow:"), 0.3)
+	loop.Send(sel("runUntilDate:"), soon)
 }
