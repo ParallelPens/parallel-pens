@@ -98,7 +98,7 @@ func confirm(description string) error {
 	defer in.Close()
 	defer out.Close()
 	code := token()[:8]
-	if _, err = fmt.Fprintf(out, "\nParallel Pens · %s\nEnter %s to authorize this action once, or press Return to cancel.\n", description, code); err != nil {
+	if _, err = fmt.Fprintf(out, "\nParallel Pens · %s\nNot done yet. To approve this once, type %s and press Return.\nPress Return without the code to cancel.\n> ", description, code); err != nil {
 		return noTerminal()
 	}
 	line, err := bufio.NewReader(in).ReadString('\n')
