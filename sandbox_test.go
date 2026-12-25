@@ -246,7 +246,12 @@ func TestBlockedShellStopsBeforeAskingAnything(t *testing.T) {
 	if _, err := cli([]string{"parse", "--host", "claude", "--shortcut", "*plan codex"}); err != nil {
 		t.Fatal("parsing needs no storage", err)
 	}
-	advice := func() string { d := doctor(); return str(d["state"]) + " " + encode(d["next_steps"]) }
+	// The skill follows the last step. Earlier ones depend on the installed clients.
+	advice := func() string {
+		d := doctor()
+		steps := d["next_steps"].([]string)
+		return str(d["state"]) + " " + steps[len(steps)-1]
+	}
 	t.Setenv("CLAUDECODE", "")
 	if s := advice(); !strings.HasPrefix(s, "blocked") || strings.Contains(s, "Claude Code") {
 		t.Fatal(s)
