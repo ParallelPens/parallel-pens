@@ -27,7 +27,7 @@ Choose the apps where you want to type shortcuts. Install and sign in to the com
 ./parallel-pens setup
 ```
 
-Review the detected clients, select hosts and confirm the changes. The wizard offers optional Codex services, a Unix command link and [Full access trust](#full-access). Press Return at the trust question to leave it off. Type `TRUST` only if you want Full access agents to read scoped files and send potentially billed requests without extra Parallel Pens prompts.
+Review the detected clients, select hosts and confirm the changes. The wizard offers optional Codex services, a Unix command link and [Full access trust](#full-access). Press Return at the trust question to leave it off. Type `TRUST` only if you want Full access agents to read scoped files and send potentially billed requests without extra Parallel Pens prompts. If you select Claude Code, a second question lets you [skip its approvals](#claude-code-without-approvals).
 
 Restart the selected hosts and start a fresh chat. Run `./parallel-pens doctor` for local checks or `./parallel-pens doctor --online` to check sign-in and model listings without requesting any model answers. For scripted installs and recovery see the [Go guide](docs/go-guide.md#installation).
 
@@ -55,7 +55,7 @@ Then send the following as a message on its own:
 *review codex
 ```
 
-Approve the request when asked. On macOS a window appears. On Linux and Windows the host gives you a command to [approve in your own terminal](docs/go-guide.md#approving-without-a-mac-window).
+Approve the request when asked, unless you turned approvals off. On macOS a window appears. On Linux and Windows the host gives you a command to [approve in your own terminal](docs/go-guide.md#approving-without-a-mac-window).
 
 Look for an actual Codex response and the host's explanation of what changed. A useful finding for this example is that deletion should follow confirmation of a successful, complete upload. The host reports unavailable reviewers and any partial result. One named reviewer costs one external model call for a successful plain review.
 
@@ -72,6 +72,16 @@ In this example, Codex proposes retrying uploads without creating duplicates. Th
 After installing both optional services, restart Codex. Describe the change and send `*review max discuss` on its own or include the scope in the same request. Check the selected scope before approving any transfer. The Go service shows the recipients, evidence and possible charges. Look for two independent answers and check which models the clients confirmed.
 
 In prompted mode the native Codex services handle the exact max discussion shortcuts. Other commands use the executable directly. With a restricted agent on macOS, `--desktop` shows an approval window for a file selection or transfer. A user-operated terminal supports the same workflow.
+
+### Claude Code without approvals
+
+By default you approve every stage of a plan or review. To skip this in all of your Claude Code chats, type `TRUST` at that question in setup, or run this once in your own terminal:
+
+```sh
+parallel-pens update --trust-claude-code
+```
+
+Claude can then read the files it selects and send them to the other providers on your accounts without showing you first. Calls may cost money. This works in open chats too, but finish any plan or review you already started. Bring the approvals back with `parallel-pens update --no-trust-claude-code`. Read [what this covers](docs/go-guide.md#claude-code-without-approvals).
 
 ### Full access
 

@@ -10,7 +10,7 @@ This branch uses Go for the runner, installation and testing. See [verified plat
 
 Run `./parallel-pens setup` from a terminal in the extracted folder or `.\parallel-pens.exe setup` in Windows PowerShell. Select host names separated by spaces, type `all`, or accept the detected clients. You can configure a desktop host even if its CLI is missing. That CLI is needed to use the same provider as a reviewer. Existing host choices and trust are kept. Setup can add hosts. To start over, uninstall and run setup again.
 
-The wizard asks about optional Codex services and, on Unix, a command link. Full access trust requires typing `TRUST` on first setup. Review the installation command before applying it. Cancelling at the final question leaves your settings unchanged. Restart the apps and begin fresh chats.
+The wizard asks about optional Codex services and, on Unix, a command link. Full access trust requires typing `TRUST` on first setup. So does skipping the approvals in Claude Code, which is a separate question. Review the installation command before applying it. Cancelling at the final question leaves your settings unchanged. Restart the apps and begin fresh chats.
 
 ### Checking a download
 
@@ -137,9 +137,24 @@ Codex's `:danger-full-access` profile selects this route automatically. In Antig
 
 This check uses the local settings layout observed in Antigravity Desktop 2.41.1 under `~/.gemini`. It reads the current chat's annotation and the necessary settings, without reading transcripts or sending identifiers to peers. It binds a trusted run to that chat and project and rechecks before sending. If the metadata is missing or ambiguous, stop and check the app version and preset. A future format change may require updating the detector.
 
-For other explicitly Full access hosts without a Codex profile, use `PARALLEL_PENS_MODE=full-access` consistently. The marker identifies the route and cannot enable trust on its own. A conflicting restricted profile or unknown mode blocks the request.
+Claude Code has [its own setting](#claude-code-without-approvals). For other explicitly Full access hosts without a Codex profile, use `PARALLEL_PENS_MODE=full-access` consistently. The marker identifies the route and cannot enable trust on its own. A conflicting restricted profile or unknown mode blocks the request.
 
 The installer manages `~/.parallel-pens/full-access.json` privately. Run `parallel-pens update --disable-full-access` to revoke, or roll back the enabling installation. A rollback restores the previous preference, including trust if undoing revocation. Already dispatched calls cannot be recalled. A pending run cannot gain or lose authorization and continue under a different mode. Check its receipts before making another request. Never switch routes after denial.
+
+### Claude Code without approvals
+
+Claude Code does not tell the commands it runs which permission mode a chat uses. Parallel Pens therefore asks before every stage, even if you trust Full access agents. To skip this, type `TRUST` at the Claude Code question in setup, add `--trust-claude-code` to installation, or run this in your own terminal:
+
+```sh
+parallel-pens update --trust-claude-code
+```
+
+- **What it covers** — Every Claude Code chat of your user account, in any permission mode, including chats that are already open. The delegation is the same as for [Full access](#full-access). `doctor` reports `trusted-full-access` as `active_mode` in those chats and shows the choice as `claude_code`.
+- **What stays the same** — Claude Code's own permission rules, its sandbox, and the approvals in Codex and Antigravity. A run that started with approvals cannot continue without them, so finish it first or start again.
+- **Who can turn it on** — Only you. The command refuses to run from Claude Code. An agent may turn it off.
+- **How to undo it** — Run `parallel-pens update --no-trust-claude-code`. Uninstalling removes it too.
+
+Parallel Pens recognizes Claude Code by the `CLAUDECODE` variable that it sets for its commands. Like the other markers, this selects a route and does not prove who started a command. The choice is stored privately in `~/.parallel-pens/claude-code.json`.
 
 ### Delivery and recovery
 
@@ -163,6 +178,7 @@ The [offline workflow](../.github/workflows/tests.yml) uses Go alone. The last c
 | Frozen review scope and privacy | `TestSnapshotScope`, `TestEvidenceBoundary`, `TestReviewCompaction` and a byte comparison of changed, unchanged, deleted, added and UTF-8 source against Python. | Qualify actual Windows ACLs, links and Git paths. |
 | Installation and recovery | `TestEditsAroundSectionsSurvive` and `TestEditDuringInterruptedInstall` keep user edits. `TestInstalledBinary` runs the built binary in a temporary home with recording fixtures and without Python or Go on PATH. `TestMigration`, `TestRecoverInterruptedInstall` and `TestStagedUpgradeAndRollback` cover links and transactions. | Confirm upgrade from a signed public build on each native target. |
 | Claude Code's sandbox | `TestBlockedShellStopsBeforeAskingAnything`, `TestOnlyTheUserAddsTheException`, `TestExceptionsNameOnlyReviewCommands`, `TestExceptionEditsKeepUserSettings` and `TestUninstallRemovesTheException` use a read-only run folder and disposable settings. | Confirm in a real sandboxed session that Claude Code honors the entries and the Mac window opens. |
+| Claude Code without approvals | `TestClaudeCodeTrust`, `TestSetupOffersClaudeCodeTrust` and `TestUnattendedClaudeCode` cover opt-in, refusal from an agent, revocation and a run without a terminal. | Complete one real request in a fresh chat. |
 | Client selection | `TestClientsAndUsage`, `TestCatalogRefreshAndChoice`, `TestPublishers`, `TestStaleBenchmarkCache`. | Verify fresh sign-in and endpoint changes using consenting accounts. |
 | Concurrent drafts, discussion and scoring | `TestApprovalAndPartialDelivery`, `TestBallots`, `TestPartialJudgeAndRecovery` and 12 seeded reference scores. | Exercise real host UI approvals separately. |
 | Replay, denial and uncertain delivery | `TestLateApprovalCanBePreparedAgain`, `TestServiceRespondsWhileSending`, `TestReceiptKeepsPaidAnswer`, `TestFailureReasons`, `TestAnswerSurvivesFailedSave`, `TestServiceBoundaries`, `TestExpiredPreviewAndDeniedPolicy`, `TestJournalOnRealClientTermination`, `TestRetryOnlyUnsent`. | Check host policy propagation in a fresh session. Full access delegates trust only after explicit opt-in. |

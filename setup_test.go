@@ -22,7 +22,11 @@ func wizardInput(hosts, services, trust, confirm string) string {
 			lines = append(lines, "") // Decline the sandbox exception.
 		}
 	}
-	return strings.Join(append(lines, trust, confirm, ""), "\n")
+	lines = append(lines, trust)
+	if hosts == "" || hosts == "all" || strings.Contains(hosts, "claude") {
+		lines = append(lines, "") // Keep the approvals in Claude Code.
+	}
+	return strings.Join(append(lines, confirm, ""), "\n")
 }
 
 func TestSetupCancelled(t *testing.T) {
@@ -58,13 +62,13 @@ func TestSetupSelectionAndHealth(t *testing.T) {
 	}
 	// A second setup must preserve the choice without asking for trust again.
 	log.Reset()
-	again := "\ny\n"
+	again := "\n\ny\n" // The declined Claude Code choice is offered again.
 	if suffix == "" {
-		again = "\n\ny\n" // The declined sandbox exception is offered again.
+		again = "\n" + again // So is the sandbox exception.
 	}
 	_, err = setup(strings.NewReader(again), &log, nil)
 	must(t, err)
-	if strings.Contains(log.String(), "Type TRUST") || !trustsFullAccess() {
+	if strings.Contains(log.String(), "Type TRUST to enable") || !trustsFullAccess() {
 		t.Fatal("trust was not retained")
 	}
 	p := filepath.Join(dir, rules["claude"])

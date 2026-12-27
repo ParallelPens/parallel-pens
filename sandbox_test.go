@@ -272,7 +272,7 @@ func TestSetupOffersTheException(t *testing.T) {
 	for answer, want := range map[string]bool{"": false, "y": true} {
 		isolated(t)
 		var log strings.Builder
-		_, err := setup(strings.NewReader("claude\n\n"+answer+"\n\ny\n"), &log, nil)
+		_, err := setup(strings.NewReader("claude\n\n"+answer+"\n\n\ny\n"), &log, nil)
 		must(t, err)
 		if hasExclusions() != want || !strings.Contains(log.String(), "with your normal access") || trustsFullAccess() {
 			t.Fatal(answer, log.String())
@@ -281,7 +281,7 @@ func TestSetupOffersTheException(t *testing.T) {
 	// Without the link there is no command for the exception to name.
 	isolated(t)
 	var log strings.Builder
-	_, err := setup(strings.NewReader("claude\nn\n\ny\n"), &log, nil)
+	_, err := setup(strings.NewReader("claude\nn\n\n\ny\n"), &log, nil)
 	must(t, err)
 	if strings.Contains(log.String(), "exception") {
 		t.Fatal(log.String())

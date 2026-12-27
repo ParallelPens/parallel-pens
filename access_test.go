@@ -130,6 +130,169 @@ func TestTrustedHosts(t *testing.T) {
 	}
 }
 
+func TestClaudeCodeTrust(t *testing.T) {
+	isolated(t)
+	want := func(when string, m accessMode) {
+		t.Helper()
+		if got := access(); got != m {
+			t.Fatalf("%s: got %q, want %q", when, got, m)
+		}
+	}
+	if _, err := manage("install", []string{"codex", "--trust-claude-code"}); err == nil {
+		t.Fatal("trusted a host that is not installed")
+	}
+	if _, err := manage("install", []string{"claude", "--trust-claude-code", "--no-trust-claude-code"}); err == nil {
+		t.Fatal("ambiguous choice")
+	}
+	_, err := manage("install", []string{"claude", "codex", "--trust-full-access"})
+	must(t, err)
+	t.Setenv("CLAUDECODE", "1")
+	want("Full access trust must not reach Claude Code", prompted)
+	if _, err = manage("update", []string{"--trust-claude-code"}); err == nil || !strings.Contains(err.Error(), "own terminal") {
+		t.Fatal("an agent removed its own approvals", err)
+	}
+	want("refused", prompted)
+	t.Setenv("CLAUDECODE", "")
+	_, err = manage("update", []string{"--disable-full-access", "--trust-claude-code"})
+	must(t, err)
+	if trustsFullAccess() || installationHealth()["status"] != "ok" {
+		t.Fatal(installationHealth())
+	}
+	for _, c := range []struct {
+		claude, profile, mode string
+		want                  accessMode
+	}{
+		{"1", "", "", delegated},
+		{"1", "", "full-access", delegated},
+		{"1", "", "native", prompted},
+		{"1", "", "typo", accessBlocked},
+		{"", "", "", prompted},
+		{"", "", "full-access", accessBlocked},
+		// Codex started from Claude Code keeps its own rules.
+		{"1", ":workspace-write", "", prompted},
+		{"1", ":danger-full-access", "", accessBlocked},
+	} {
+		t.Setenv("CLAUDECODE", c.claude)
+		t.Setenv("CODEX_PERMISSION_PROFILE", c.profile)
+		t.Setenv("PARALLEL_PENS_MODE", c.mode)
+		want(encode([]string{c.claude, c.profile, c.mode}), c.want)
+	}
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CODEX_PERMISSION_PROFILE", "")
+	t.Setenv("PARALLEL_PENS_MODE", "")
+	// Bringing the approvals back is always allowed.
+	_, err = manage("update", []string{"--no-trust-claude-code"})
+	must(t, err)
+	want("revoked", prompted)
+	_, err = manage("rollback", nil)
+	must(t, err)
+	want("restored", delegated)
+	must(t, os.WriteFile(dataPath(claudeTrustFile), []byte("{}"), 0600))
+	want("edited file", prompted)
+	must(t, os.WriteFile(dataPath(claudeTrustFile), []byte(claudeTrustSetting), 0600))
+	_, err = manage("uninstall", nil)
+	must(t, err)
+	want("uninstalled", prompted)
+}
+
+func TestSetupOffersClaudeCodeTrust(t *testing.T) {
+	sandbox := ""
+	if suffix == "" {
+		sandbox = "\n\n" // Add the link, decline the sandbox exception.
+	}
+	for answer, want := range map[string]bool{"": false, "TRUST": true} {
+		isolated(t)
+		var log strings.Builder
+		_, err := setup(strings.NewReader("claude\n"+sandbox+"\n"+answer+"\ny\n"), &log, nil)
+		must(t, err)
+		if trustsClaudeCode() != want || trustsFullAccess() || !strings.Contains(log.String(), "without showing you first") {
+			t.Fatal(answer, log.String())
+		}
+	}
+	isolated(t)
+	var log strings.Builder
+	link := ""
+	if suffix == "" {
+		link = "\n"
+	}
+	_, err := setup(strings.NewReader("antigravity\n"+link+"\ny\n"), &log, nil)
+	must(t, err)
+	if strings.Contains(log.String(), "In Claude Code") {
+		t.Fatal("offered without the host")
+	}
+}
+
+// Nothing here can answer a prompt, so a stage that asks would fail.
+func TestUnattendedClaudeCode(t *testing.T) {
+	program := os.Getenv("PENS_TEST_BINARY")
+	if program == "" {
+		program = filepath.Join(t.TempDir(), "parallel-pens"+suffix)
+		if out, e := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); e != nil {
+			t.Fatalf("%s %v", out, e)
+		}
+	}
+	gitPath, _ := exec.LookPath("git")
+	dir := isolated(t)
+	t.Chdir(dir)
+	files := runtime.GOOS != "windows" && gitPath != ""
+	if files {
+		_, err := git(dir, "", "init", "-q")
+		must(t, err)
+		must(t, os.WriteFile("timer.go", []byte("design a sample timer"), 0600))
+	}
+	fixtureClients(t, dir)
+	if files {
+		must(t, os.Symlink(gitPath, filepath.Join(dir, ".local", "bin", "git")))
+	}
+	run := func(in string, args ...string) (Object, string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, program, args...)
+		cmd.Stdin = strings.NewReader(in)
+		var failure strings.Builder
+		cmd.Stderr = &failure
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, failure.String()
+		}
+		var result Object
+		must(t, json.Unmarshal(out, &result))
+		return result, ""
+	}
+	installed, problem := run("", "install", "claude", "--trust-claude-code")
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	program = str(installed["executable"])
+	t.Setenv("CLAUDECODE", "1")
+	if d, _ := run("", "doctor"); d["active_mode"] != "trusted-full-access" || d["claude_code"] != "trusted for plans and reviews" {
+		t.Fatal(d)
+	}
+	// A review of project files also asks before it reads them.
+	for _, mode := range []string{"plan", "review"} {
+		in := Object{"brief": "design a sample timer"}
+		if mode == "review" {
+			if files {
+				in["files"] = []string{"timer.go"}
+			} else {
+				in["artifact"] = "timer design"
+			}
+		}
+		r, problem := run(encode(in), "prepare", "--summary", "--host", "claude", "--shortcut", "*"+mode+" antigravity xhigh")
+		if problem != "" {
+			t.Fatal(mode, problem)
+		}
+		draft := encode(Object{"host_draft": "local opinion"})
+		if _, problem = run(draft, "first", "--run", str(r["run"]), "--desktop"); !strings.Contains(problem, "conflicts") {
+			t.Fatal("a window could still open", problem)
+		}
+		if out, problem := run(draft, "first", "--run", str(r["run"])); problem != "" || !strings.Contains(encode(out), "fixture B") {
+			t.Fatal(mode, problem, out)
+		}
+	}
+}
+
 // Exercise the installed executable without a TTY, only two local fixture
 // clients, with the real Codex Full access signal. Never select Codex as a
 // peer here because its desktop executable may exist outside the test home.

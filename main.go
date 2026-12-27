@@ -19,7 +19,9 @@ const help = `Parallel Pens
   setup [--migrate]    Interactive setup, no model calls
   install codex|claude|antigravity ... [--link] [--migrate] [--codex-plan] [--codex-review]
       [--trust-full-access | --disable-full-access]
+      [--trust-claude-code | --no-trust-claude-code]
   update [--trust-full-access | --disable-full-access]
+      [--trust-claude-code | --no-trust-claude-code]
   rollback | uninstall | version
   sandbox claude [--remove]       Let Claude Code's shell sandbox run plans and reviews
   doctor                          Offline installation, client and permission checks
@@ -35,7 +37,8 @@ On macOS, --desktop selects a one-use window for scope and transfer approval.
 Otherwise use a trusted terminal or a host-native approval.
 Full access is opt-in. With --trust-full-access the agent can read scoped files
 and send potentially billed plans and reviews without Parallel Pens prompts.
-Use --disable-full-access to revoke that trust. Host restrictions still apply.`
+Use --disable-full-access to revoke that trust. Host restrictions still apply.
+With --trust-claude-code this applies to every Claude Code chat instead.`
 
 func input(file string, target any) error {
 	src := os.Stdin
@@ -122,7 +125,7 @@ func cli(args []string) (any, error) {
 		return verifyFile(args[1:])
 	case "setup":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
-			return "setup [--migrate]\nSelect hosts and optional services, then review changes. Type TRUST only to allow Full access plans and reviews without extra prompts. Use --migrate for recognized Python installations. Use install for scripting.", nil
+			return "setup [--migrate]\nSelect hosts and optional services, then review changes. Type TRUST only to allow plans and reviews without extra prompts, in Full access chats or in Claude Code. Use --migrate for recognized Python installations. Use install for scripting.", nil
 		}
 		return setup(os.Stdin, os.Stderr, args[1:])
 	case "doctor":

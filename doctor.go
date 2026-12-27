@@ -85,7 +85,7 @@ func doctor() Object {
 	}
 	out := Object{
 		"version": version, "state": state, "git": git, "clients": paths, "login": "not checked offline",
-		"full_access": fullAccessStatus(), "active_mode": d.mode, "home": dataPath(),
+		"full_access": fullAccessStatus(), "claude_code": claudeCodeStatus(), "active_mode": d.mode, "home": dataPath(),
 		"installation": status, "next_steps": notes,
 	}
 	if d.source != "" {
@@ -174,7 +174,7 @@ func installationHealth() Object {
 	if len(m.Services) > 0 {
 		check(filepath.Join(codexHome(), "config.toml"), "Codex services")
 	}
-	for _, p := range []string{dataPath(trustFile), commandLink()} {
+	for _, p := range []string{dataPath(trustFile), dataPath(claudeTrustFile), commandLink()} {
 		if _, owned := managed[p]; owned {
 			check(p, filepath.Base(p))
 		}
