@@ -142,11 +142,28 @@ func setup(in io.Reader, out io.Writer, args []string) (any, error) {
 			trust = true
 		}
 	}
+	claudeTrust := trustsClaudeCode()
+	if claudeTrust {
+		fmt.Fprintln(out, "Claude Code chats keep running without approvals. Use update --no-trust-claude-code to bring them back.")
+	} else if slices.Contains(selected, "claude") && !inClaudeCode() {
+		fmt.Fprintln(out, "In Claude Code you approve every stage of a plan or review. You can skip that in all of your Claude Code chats, whatever their permission mode. Claude then reads selected files and sends them to other providers on your accounts without showing you first. Calls may cost money. Claude Code's own permission rules still apply.")
+		answer, err := choose("Type TRUST to skip these approvals in Claude Code or press Return to keep them.", "", "n", "no", "trust")
+		if err != nil {
+			return nil, err
+		}
+		if answer == "trust" {
+			flags = append(flags, "--trust-claude-code")
+			claudeTrust = true
+		}
+	}
 	fmt.Fprintln(out, "Will run parallel-pens install", strings.Join(flags, " "))
 	if trust {
 		fmt.Fprintln(out, "Full access agents can send plans and reviews without additional prompts.")
 	} else {
 		fmt.Fprintln(out, "Full access will remain display-only.")
+	}
+	if claudeTrust {
+		fmt.Fprintln(out, "Claude Code chats can send plans and reviews without additional prompts.")
 	}
 	if exception {
 		fmt.Fprintln(out, "Claude Code's shell sandbox will allow plan and review commands.")

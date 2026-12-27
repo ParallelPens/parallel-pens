@@ -204,7 +204,7 @@ func install(args []string, m Manifest) (Object, error) {
 	requested := slices.Clone(m.Hosts)
 	services := slices.Clone(m.Services)
 	migrate := false
-	trustOption := ""
+	trustOption, claudeOption := "", ""
 	binLink := commandLink()
 	_, linkCLI := latest(m)[binLink]
 	for _, arg := range args {
@@ -214,6 +214,11 @@ func install(args []string, m Manifest) (Object, error) {
 				return nil, errors.New("choose one Full access setting")
 			}
 			trustOption = arg
+		case "--trust-claude-code", "--no-trust-claude-code":
+			if claudeOption != "" {
+				return nil, errors.New("choose one Claude Code setting")
+			}
+			claudeOption = arg
 		case "--link":
 			if runtime.GOOS == "windows" {
 				return nil, errors.New("--link is for Unix installations")
@@ -237,6 +242,14 @@ func install(args []string, m Manifest) (Object, error) {
 	}
 	if len(requested) == 0 || len(services) > 0 && !slices.Contains(requested, "codex") {
 		return nil, errors.New("select a host for installation and codex for servers")
+	}
+	if claudeOption == "--trust-claude-code" {
+		if inClaudeCode() {
+			return nil, errors.New("only the user can turn off these approvals, in their own terminal: " + claudeTrustCommand())
+		}
+		if !slices.Contains(requested, "claude") {
+			return nil, errors.New("add claude as a host to trust its chats")
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -265,18 +278,24 @@ func install(args []string, m Manifest) (Object, error) {
 		}
 		return nil
 	}
-	if trustOption != "" {
-		p := dataPath(trustFile)
+	for _, t := range []struct{ option, on, file, setting, name string }{
+		{trustOption, "--trust-full-access", trustFile, trustSetting, "Full access"},
+		{claudeOption, "--trust-claude-code", claudeTrustFile, claudeTrustSetting, "Claude Code"},
+	} {
+		if t.option == "" {
+			continue
+		}
+		p := dataPath(t.file)
 		before, err := inspect(p)
 		if err != nil {
 			return nil, err
 		}
 		if _, owned := old[p]; !owned && before.Kind != "" {
-			return nil, errors.New("preserving unmanaged Full access setting")
+			return nil, errors.New("preserving unmanaged " + t.name + " setting")
 		}
 		next := Node{}
-		if trustOption == "--trust-full-access" {
-			next = Node{"file", trustSetting, 0600}
+		if t.option == t.on {
+			next = Node{"file", t.setting, 0600}
 			if runtime.GOOS == "windows" {
 				next.Mode = 0666
 			}
@@ -418,7 +437,7 @@ func install(args []string, m Manifest) (Object, error) {
 			return nil, err
 		}
 	}
-	result := Object{"full_access": fullAccessStatus(), "executable": program, "sha256": version, "changes": len(changed), "hosts": requested, "services": services}
+	result := Object{"full_access": fullAccessStatus(), "claude_code": claudeCodeStatus(), "executable": program, "sha256": version, "changes": len(changed), "hosts": requested, "services": services}
 	paths, _ := clientPaths()
 	if notes := prerequisiteNotes(paths, gitPath()); len(notes) > 0 {
 		result["next_steps"] = notes
