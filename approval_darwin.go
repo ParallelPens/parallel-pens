@@ -31,6 +31,11 @@ func desktopConfirm(title, details string, check bool) error {
 	if app == 0 {
 		return errors.New("no interactive Mac session")
 	}
+	// A restricted process can construct an alert without seeing any displays.
+	// AppKit traps inside runModal in that case, before the user can decide.
+	if class("NSScreen").Send(sel("screens")).Send(sel("count")) == 0 {
+		return errors.New("no screen available for Mac approval. Nothing sent. Use a supported native approval service or an interactive terminal")
+	}
 	app.Send(sel("setActivationPolicy:"), 1)
 	alert := class("NSAlert").Send(sel("new"))
 	defer alert.Send(sel("release"))
