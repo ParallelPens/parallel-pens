@@ -65,6 +65,9 @@ func prepare(c Command, in Input) (*Run, error) {
 	if err = decode([]byte(packet), &r.Evidence); err != nil {
 		return nil, err
 	}
+	if err = c.checkTable(packet, r.Evidence.Rubric); err != nil {
+		return nil, err
+	}
 	r.Guidance = guidance
 	r.FirstTask = r.firstTask()
 	if err = privateDir(dataPath("runs")); err != nil {
@@ -103,6 +106,11 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 		if r.Draft != nil && encode(r.Draft) != encode(input) {
 			return nil, errors.New("host draft changed")
 		}
+		if r.Draft == nil && r.has("table") {
+			if err := r.checkHostPlan(input); err != nil {
+				return nil, err
+			}
+		}
 		frozen := input
 		r.Draft = &frozen
 		input = Submission{}
@@ -114,6 +122,9 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 		case "discuss":
 			if !r.has("discuss") || !nonempty(input.Claim) || r.Stages["rank"] != nil {
 				return nil, errors.New("discussion not requested or ranking started")
+			}
+			if screen(input.Claim) != nil {
+				return nil, errors.New("the claim contains a possible credential or binary data, nothing sent")
 			}
 		case "rank", "score":
 			if !r.has("table") {
@@ -129,6 +140,19 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 				}
 				if !slices.Contains(leaders, input.Base) || !nonempty(input.Combined) {
 					return nil, errors.New("use a winning original and supply the combined plan")
+				}
+			}
+			// Check before freezing, so that a refused combined plan can be corrected.
+			if r.Stages[stage] == nil {
+				_, plans := r.plans(false)
+				if stage == "score" {
+					plans["combined"] = input.Combined
+				}
+				if err := r.checkPlans(plans); err != nil {
+					if stage == "score" {
+						err = fmt.Errorf("%w. The combined plan is not frozen yet, so you can still change it", err)
+					}
+					return nil, err
 				}
 			}
 		}

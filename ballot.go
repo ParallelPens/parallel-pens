@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"math"
 	"math/big"
 	"slices"
@@ -156,6 +158,69 @@ func shuffle(labels []string) {
 		labels[i], labels[j.Int64()] = labels[j.Int64()], labels[i]
 	}
 }
+
+// A ballot repeats the material and adds every plan. Real plans took about
+// 11,000 bytes each and up to 20,000. Short ones leave room for long ones.
+const planRoom = 12000
+
+func ballotRoom(packet string, rubric Scores) int {
+	return limit - len(packet) - len(encode(rubric)) - 8
+}
+
+// The originals plus the combined plan.
+func (c Command) ballotPlans() int { return len(c.Peers) + 2 }
+
+// Refuse a table that could only fail after its first calls are paid for.
+func (c Command) checkTable(packet string, rubric Scores) error {
+	if spare := ballotRoom(packet, rubric) - c.ballotPlans()*planRoom; c.has("table") && spare < 0 {
+		return fmt.Errorf("too much material for a table: %d bytes, at most %d fit because every ballot also contains all plans. Select less or leave out table", len(packet), len(packet)+spare)
+	}
+	return nil
+}
+
+func (r *Run) planName(label string) string {
+	switch label {
+	case r.Host:
+		return "host plan"
+	case "combined":
+		return "combined plan"
+	}
+	return "plan from " + label
+}
+
+// Name the plan that stops a ballot. Never repeat the text that matched.
+func (r *Run) checkPlans(plans map[string]string) error {
+	anon, sizes := map[string]string{}, []string{}
+	for i, label := range slices.Sorted(maps.Keys(plans)) {
+		if screen(plans[label]) != nil {
+			return fmt.Errorf("no ballot sent: the %s contains a possible credential or binary data", r.planName(label))
+		}
+		anon[strconv.Itoa(i+1)] = plans[label]
+		sizes = append(sizes, fmt.Sprintf("%s %d", r.planName(label), len(encode(plans[label]))))
+	}
+	if used, room := len(encode(anon)), ballotRoom(r.Packet, r.Evidence.Rubric); used > room {
+		return fmt.Errorf("no ballot sent: the plans take %d bytes and only %d fit next to the material (%s)", used, room, strings.Join(sizes, ", "))
+	}
+	return nil
+}
+
+// Both ballots show the host plan to the reviewers. Check it while it can still
+// be corrected, which is before the first call and before any answer is shown.
+func (r *Run) checkHostPlan(input Submission) error {
+	text := input.HostDraft
+	if r.Mode == "review" {
+		text = input.HostPlan
+	}
+	const retry = ". It is not frozen yet, so correct it and submit it again"
+	if screen(text) != nil {
+		return errors.New("the host plan contains a possible credential or binary data" + retry)
+	}
+	most := max(planRoom, ballotRoom(r.Packet, r.Evidence.Rubric)-(r.ballotPlans()-1)*planRoom)
+	if size := len(encode(text)); size > most {
+		return fmt.Errorf("the host plan takes %d bytes and at most %d fit in the ballots%s", size, most, retry)
+	}
+	return nil
+}
 func (r *Run) ballotPrompt(stage string, a *Attempt) (string, error) {
 	labels, plans := r.plans(stage == "score")
 	if a.Keys == nil {
@@ -165,15 +230,12 @@ func (r *Run) ballotPrompt(stage string, a *Attempt) (string, error) {
 			a.Keys[strconv.Itoa(i+1)] = label
 		}
 	}
+	if err := r.checkPlans(plans); err != nil {
+		return "", err
+	}
 	anon := map[string]string{}
 	for id, label := range a.Keys {
 		anon[id] = plans[label]
-	}
-	if err := screen(anon); err != nil {
-		return "", err
-	}
-	if len(encode(anon))+len(r.Packet)+len(encode(r.Evidence.Rubric))+8 > limit {
-		return "", errors.New("ballot material exceeds size limit")
 	}
 	return "Score each anonymous plan independently against the frozen rubric. Return ONLY JSON mapping each ID to every criterion and its numeric 0–100 score. Plans: " + encode(anon), nil
 }
