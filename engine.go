@@ -32,6 +32,7 @@ type Attempt struct {
 	Started  time.Time         `json:"started"`
 	Duration float64           `json:"seconds,omitempty"`
 	Bytes    int               `json:"prompt_bytes,omitempty"`
+	Received int               `json:"received_bytes,omitempty"`
 }
 type Round struct {
 	Input    Submission
@@ -364,6 +365,11 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		a.Duration = now().Sub(a.Started).Seconds()
 		if done.err != nil {
 			a.Error = done.err.Error()
+			var late *timeoutError
+			if errors.As(done.err, &late) {
+				a.Received = late.received
+				a.Error = fmt.Sprintf("%s %s %s in the %s stage: %v. The prompt was %d bytes. It may have been billed and is not repeated", a.Tool, a.Family, a.Effort, p.Stage, late, a.Bytes)
+			}
 			if errors.Is(done.err, errNotSent) {
 				a.Status, a.Started, a.Duration, a.Bytes = "unsent", time.Time{}, 0, 0
 			}
@@ -378,6 +384,9 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		}
 		// Every save writes the whole run, so a later success repairs an earlier failure.
 		saveErr = r.save()
+		if a.Status != "unsent" {
+			r.logCall(p.Stage, a, done.err)
+		}
 		waiting = slices.DeleteFunc(waiting, func(w *Attempt) bool { return w == a })
 		r.publish(p.Stage, waiting)
 	}
@@ -479,6 +488,15 @@ func (r *Run) redacted() Object {
 		if s := r.Stages[stage]; s != nil {
 			for _, a := range s.Attempts {
 				row := Object{"status": a.Status, "model": a.Model, "started": a.Started}
+				if a.Duration > 0 {
+					row["seconds"] = a.Duration
+				}
+				if a.Bytes > 0 {
+					row["prompt_bytes"] = a.Bytes
+				}
+				if a.Received > 0 {
+					row["received_bytes"] = a.Received
+				}
 				if a.Error != "" {
 					row["error"] = a.Error
 				}

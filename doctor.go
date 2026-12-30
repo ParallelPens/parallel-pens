@@ -78,6 +78,7 @@ func doctor() Object {
 	} else if d.mode == accessBlocked && !trustsFullAccess() {
 		notes = append(notes, "Full access is display-only. Use setup to review the optional trust setting.")
 	}
+	notes = append(notes, keyWarnings(func(tool string) bool { return paths[tool] != "missing" })...)
 	state := "ready"
 	if !stateWritable() {
 		state = "blocked"

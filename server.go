@@ -268,7 +268,11 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 	}
 	p.Preview, p.Expires = preview, now().Add(30*time.Minute)
 	s.active[ticket] = p
-	return Object{"ticket": ticket, "preview": preview}, nil
+	out := Object{"ticket": ticket, "preview": preview}
+	if notes := r.keyWarnings(); notes != nil {
+		out["warnings"] = notes
+	}
+	return out, nil
 }
 func (s *server) sendOnce(ticket string, p pending, r *Run, approved string) (any, error) {
 	if p.Preview.Stage == "" {

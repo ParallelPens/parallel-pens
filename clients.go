@@ -108,6 +108,20 @@ func failureReason(stderr, stdout string) string {
 	}
 	return ""
 }
+
+// Say how much arrived, so that a stalled client differs from a slow one.
+type timeoutError struct {
+	limit    time.Duration
+	received int
+}
+
+func (e *timeoutError) Error() string {
+	if e.received == 0 {
+		return fmt.Sprintf("client timed out after %s without any output", e.limit)
+	}
+	return fmt.Sprintf("client timed out after %s with %d bytes of output but no finished answer", e.limit, e.received)
+}
+
 func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 
 func clientRun(dir, path, input string, timeout time.Duration, args ...string) (string, error) {
@@ -134,7 +148,7 @@ func clientRun(dir, path, input string, timeout time.Duration, args ...string) (
 		return "", errNotSent
 	}
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("client timed out after %s", timeout)
+		return "", &timeoutError{timeout, output.Len()}
 	}
 	if output.full {
 		return "", errors.New("client output too large")

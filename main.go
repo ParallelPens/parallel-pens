@@ -250,6 +250,9 @@ func cli(args []string) (any, error) {
 		if !*summary {
 			out["material"] = r.material()
 		}
+		if notes := r.keyWarnings(); notes != nil {
+			out["warnings"] = notes
+		}
 		return out, nil
 	}
 	if err := requireState(); err != nil {
