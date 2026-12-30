@@ -110,6 +110,17 @@ On macOS a restricted shell can select `--desktop` on `prepare` for file reads a
 
 For terminal operation a human reviews the exact outgoing requests and enters a one-use confirmation at the controlling terminal. An unattended shell cannot supply consent on stdin. Each external stage requires fresh approval. For the optional Codex max discussion services, use the host's own prompted tool calls. The prepare step returns a preview. The subsequent `send_once` is bound to the ticket and the approved digest. An approval after the five-minute limit sends nothing. Prepare again with the same text for a new preview. A wrong digest closes that stage. The service trusts the host to enforce its prompt. Never host it in an environment that allows unapproved calls.
 
+For `*plan max discuss table`, even when the protected shell cannot save runs, use the configured `parallel_pens_plan` service from start to finish. Each row below returns a preview. Use a separately approved `send_once` for each before moving on.
+
+| Tool | Inputs | What the reviewers see |
+| --- | --- | --- |
+| `prepare_plan_table` | Sanitized `brief`, independent `host_draft` and a `rubric` string such as `{"safety":80,"speed":20}` | Brief and frozen weights |
+| `prepare_discussion` (optional) | `ticket` and one neutral `claim` | The disputed claim and frozen material |
+| `prepare_rank` | `ticket` | Anonymized originals including the host draft, with the frozen material |
+| `prepare_score` | `ticket`, a ranking leader as `base` and the `combined` plan | All originals and the synthesis, anonymized again with the same rubric |
+
+Keep the same ticket through the rounds. Use `finish` to close the ticket even if you stop early. After updating, restart Codex if the plan service lacks the table tools. Never retry through a different route after denial or uncertain delivery.
+
 ### Approving without a Mac window
 
 An agent's shell usually has no terminal, and only macOS has the approval window. On Linux and Windows, approve each sending stage yourself.

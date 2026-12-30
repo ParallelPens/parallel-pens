@@ -71,7 +71,9 @@ In this example, Codex proposes retrying uploads without creating duplicates. Th
 
 After installing both optional services, restart Codex. Describe the change and send `*review max discuss` on its own or include the scope in the same request. Check the selected scope before approving any transfer. The Go service shows the recipients, evidence and possible charges. Look for two independent answers and check which models the clients confirmed.
 
-In prompted mode the native Codex services handle the exact max discussion shortcuts. Other commands use the executable directly. With a restricted agent on macOS, `--desktop` shows an approval window for a file selection or transfer. A user-operated terminal supports the same workflow.
+In prompted mode, Codex handles approvals for `*plan max discuss`, `*plan max discuss table` and `*review max discuss` through the configured services. You can keep a protected profile. For a plan table, approve each transfer separately in Codex. The first round shares the brief and rubric. Only the blind ballots include your assistant’s draft.
+
+Other commands use the executable directly. On macOS, `--desktop` requires a visible screen. You can also approve CLI transfers in your own terminal.
 
 ### Claude Code without approvals
 

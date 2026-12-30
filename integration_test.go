@@ -21,8 +21,41 @@ func TestMain(m *testing.M) {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), suffix)
 	if os.Getenv("PENS_FIXTURE") == "offline" && (name == "claude" || name == "agy" || name == "codex") {
 		raw, _ := io.ReadAll(os.Stdin)
-		if !strings.Contains(string(raw), "design a sample timer") || strings.Contains(string(raw), "local opinion") {
+		prompt := string(raw)
+		if name == "agy" {
+			var event struct{ Message struct{ Content string } }
+			if json.Unmarshal(raw, &event) != nil {
+				os.Exit(9)
+			}
+			prompt = event.Message.Content
+		}
+		if !strings.Contains(prompt, "design a sample timer") {
 			os.Exit(2)
+		}
+		var ballot string
+		if _, body, ok := strings.Cut(prompt, "Plans: "); ok {
+			line, _, _ := strings.Cut(body, "\n")
+			var plans map[string]string
+			if json.Unmarshal([]byte(line), &plans) != nil || !strings.Contains(line, "local opinion") {
+				os.Exit(7)
+			}
+			votes := map[string]Scores{}
+			for id, plan := range plans {
+				value := map[string]float64{"local opinion": 80, "fixture A": 60, "fixture B": 70, "combined timer": 90}[plan]
+				if value == 0 {
+					os.Exit(8)
+				}
+				votes[id] = Scores{"safety": value, "speed": 50}
+			}
+			ballot = encode(votes)
+		} else if strings.Contains(prompt, "local opinion") {
+			os.Exit(2)
+		}
+		answer := func(original string) string {
+			if ballot != "" {
+				return ballot
+			}
+			return original
 		}
 		args := os.Args
 		arg := func(flag string) string {
@@ -39,12 +72,12 @@ func TestMain(m *testing.M) {
 			if arg("--tools") != "" || arg("--effort") != "xhigh" {
 				os.Exit(4)
 			}
-			fmt.Println(encode(Object{"result": "fixture A", "model": arg("--model"), "usage": Object{"input_tokens": 14}}))
+			fmt.Println(encode(Object{"result": answer("fixture A"), "model": arg("--model"), "usage": Object{"input_tokens": 14}}))
 		case "agy":
 			if !strings.Contains(arg("--settings"), "read_file(*)") || arg("--mode") != "plan" {
 				os.Exit(5)
 			}
-			fmt.Println(encode(Object{"event": "result", "result": Object{"status": "SUCCESS", "model": arg("--model"), "response": "fixture B"}}))
+			fmt.Println(encode(Object{"event": "result", "result": Object{"status": "SUCCESS", "model": arg("--model"), "response": answer("fixture B")}}))
 		case "codex":
 			if os.WriteFile(arg("-o"), []byte("fixture C"), 0600) != nil {
 				os.Exit(6)
@@ -132,6 +165,7 @@ func TestInstalledBinary(t *testing.T) {
 	if call("doctor")["full_access"] != "display only" {
 		t.Fatal("wrong mode")
 	}
+	t.Setenv("CODEX_PERMISSION_PROFILE", "protected")
 	cmd := exec.Command(program, "serve", "plan")
 	input, err := cmd.StdinPipe()
 	must(t, err)
@@ -173,6 +207,36 @@ func TestInstalledBinary(t *testing.T) {
 	}
 	rpc("send_once", grant, true)
 	rpc("finish", Object{"ticket": ticket}, false)
+	// The installed service handles every transfer without a terminal or AppKit.
+	for _, discuss := range []bool{false, true} {
+		first := rpc("prepare_plan_table", Object{"brief": "design a sample timer", "host_draft": "local opinion", "rubric": `{"safety":80,"speed":20}`}, false)
+		session := Object{"ticket": first["ticket"]}
+		send := func(prepared Object, stage string) Object {
+			t.Helper()
+			preview := prepared["preview"].(Object)
+			if prepared["ticket"] != session["ticket"] || preview["command"] != "*plan max discuss table" || preview["stage"] != stage || len(preview["calls"].([]any)) != 2 {
+				t.Fatal(prepared)
+			}
+			approval := Object{"ticket": session["ticket"], "approval_sha256": preview["approval_sha256"]}
+			sent := rpc("send_once", approval, false)
+			rpc("send_once", approval, true)
+			return sent
+		}
+		send(first, "first")
+		if discuss {
+			send(rpc("prepare_discussion", Object{"ticket": session["ticket"], "claim": "Should pauses count?"}, false), "discuss")
+		}
+		ranking := send(rpc("prepare_rank", session, false), "rank")["result"].(Object)
+		if encode(ranking["leaders"]) != `["codex"]` || len(ranking["rows"].([]any)) != 3 || len(ranking["rows"].([]any)[0].(Object)["judges"].(Object)) != 2 {
+			t.Fatal(ranking)
+		}
+		final := send(rpc("prepare_score", Object{"ticket": session["ticket"], "base": "codex", "combined": "combined timer"}, false), "score")["result"].(Object)
+		rows := final["rows"].([]any)
+		if len(rows) != 4 || rows[3].(Object)["plan"] != "combined" || rows[3].(Object)["average"] != float64(82) || len(rows[3].(Object)["judges"].(Object)) != 2 {
+			t.Fatal(final)
+		}
+		rpc("finish", session, false)
+	}
 	must(t, input.Close())
 	must(t, cmd.Wait())
 	installed, err := os.ReadFile(path)

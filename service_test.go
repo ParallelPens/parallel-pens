@@ -199,3 +199,105 @@ func TestLateApprovalCanBePreparedAgain(t *testing.T) {
 		t.Fatal("repeated a sent review")
 	}
 }
+
+func TestNativePlanTableGuards(t *testing.T) {
+	isolated(t)
+	t.Setenv("CODEX_PERMISSION_PROFILE", "protected")
+	orig := now
+	defer func() { now = orig }()
+	clock := orig()
+	now = func() time.Time { return clock }
+
+	var calls atomic.Int32
+	s := server{"plan", map[string]pending{}, dummy(func(p Peer, text string) (string, error) {
+		calls.Add(1)
+		if strings.Contains(text, "Plans: ") {
+			return `{"1":{"quality":70},"2":{"quality":70},"3":{"quality":70}}`, nil
+		}
+		return "reviewer draft", nil
+	})}
+	type args = map[string]string
+	deny := func(tool string, fields args) {
+		t.Helper()
+		before := calls.Load()
+		if _, err := s.call(tool, fields); err == nil || calls.Load() != before {
+			t.Fatal("unexpected success or dispatch", tool, fields)
+		}
+	}
+	prepare := func(tool string, fields args) args {
+		t.Helper()
+		before := calls.Load()
+		v, err := s.call(tool, fields)
+		must(t, err)
+		obj := v.(Object)
+		p := obj["preview"].(Preview)
+		if calls.Load() != before || p.Digest != p.digest() || len(p.Calls) != 2 {
+			t.Fatal("premature dispatch or invalid preview", p)
+		}
+		if strings.Contains(encode(p), "host opinion") != (p.Stage == "rank" || p.Stage == "score") {
+			t.Fatal("wrong round for anonymous host plan")
+		}
+		return args{"ticket": str(obj["ticket"]), "approval_sha256": p.Digest}
+	}
+	approve := func(grant args) {
+		t.Helper()
+		_, err := s.call("send_once", grant)
+		must(t, err)
+		deny("send_once", grant)
+	}
+
+	for _, name := range []string{"prepare_plan_table", "prepare_rank", "prepare_score"} {
+		if specs("review")[name] != nil || !strings.Contains(encode(toolList("plan")), name) {
+			t.Fatal("incorrect tool list", name)
+		}
+	}
+	for _, invalid := range []string{`[]`, `{"speed":50}`, `{"quality":100,"safety":0}`, `{"\u002fUsers/private":100}`, `{"x":null}`} {
+		deny("prepare_plan_table", args{"brief": "sample", "host_draft": "draft", "rubric": invalid})
+	}
+	in := args{"brief": "sample", "rubric": `{"quality":100}`, "host_draft": "https://private.invalid"}
+	deny("prepare_plan_table", in)
+	in["host_draft"] = "host opinion"
+	first := prepare("prepare_plan_table", in)
+	ticket := args{"ticket": first["ticket"]}
+	claim := args{"ticket": first["ticket"], "claim": "Can we undo delivery?"}
+	score := args{"ticket": first["ticket"], "base": "codex", "combined": "first synthesis"}
+	deny("prepare_rank", ticket)
+	deny("prepare_score", score)
+	approve(first)
+	deny("prepare_score", score)
+	rank := prepare("prepare_rank", ticket)
+	deny("prepare_rank", ticket)
+	deny("prepare_discussion", claim)
+	deny("prepare_score", score)
+	clock = clock.Add(6 * time.Minute)
+	deny("send_once", rank)
+	deny("prepare_discussion", claim)
+	fresh := prepare("prepare_rank", ticket)
+	if fresh["approval_sha256"] == rank["approval_sha256"] {
+		t.Fatal("expired approval reused")
+	}
+	approve(fresh)
+	deny("prepare_rank", ticket)
+	deny("prepare_discussion", claim)
+	deny("prepare_score", args{"ticket": first["ticket"], "base": "other", "combined": "plan"})
+	deny("prepare_score", args{"ticket": first["ticket"], "base": "codex", "combined": "read /Users/private"})
+	old := prepare("prepare_score", score)
+	clock = clock.Add(6 * time.Minute)
+	deny("send_once", old)
+	deny("prepare_score", args{"ticket": first["ticket"], "base": "codex", "combined": "changed synthesis"})
+	final := prepare("prepare_score", score)
+	deny("send_once", old) // A stale digest consumes the new preview without sending it.
+	deny("send_once", final)
+	deny("prepare_score", score)
+	_, err := s.call("finish", ticket)
+	must(t, err)
+	deny("send_once", final)
+	if calls.Load() != 4 || len(s.active) != 0 {
+		t.Fatal("unexpected dispatch or leaked ticket", calls.Load())
+	}
+
+	plain := prepare("prepare_plan", args{"brief": "sample", "host_draft": "host opinion"})
+	approve(plain)
+	deny("prepare_rank", args{"ticket": plain["ticket"]})
+	must(t, s.close(plain["ticket"]))
+}
