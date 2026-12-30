@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 			}
 			votes := map[string]Scores{}
 			for id, plan := range plans {
-				value := map[string]float64{"local opinion": 80, "fixture A": 60, "fixture B": 70, "combined timer": 90}[plan]
+				value := map[string]float64{"local opinion": 80, "fixture A": 60, "fixture B": 70, "fixture C": 65, "combined timer": 90}[plan]
 				if value == 0 {
 					os.Exit(8)
 				}
@@ -79,7 +79,24 @@ func TestMain(m *testing.M) {
 			}
 			fmt.Println(encode(Object{"event": "result", "result": Object{"status": "SUCCESS", "model": arg("--model"), "response": answer("fixture B")}}))
 		case "codex":
-			if os.WriteFile(arg("-o"), []byte("fixture C"), 0600) != nil {
+			// Codex has tools and reads settings by default. Every one of these
+			// limits has to arrive, in the place where the client expects it.
+			all := strings.Join(args[1:], "\n") + "\n"
+			for _, want := range []string{
+				"--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--json",
+				"-c\ndefault_permissions=\"peer\"", "-c\npermissions.peer.network.enabled=false", "-c\napproval_policy=\"never\"",
+				"-c\n" + `permissions.peer.filesystem={":root"="deny",":minimal"="read",":workspace_roots"={"."="read"}}`,
+				"-c\nproject_doc_max_bytes=0", "-c\nshell_environment_policy.inherit=\"none\"", "-c\nweb_search=\"disabled\"",
+				"-c\nmodel_reasoning_effort=\"xhigh\"", "--disable\napps", "--disable\nplugins", "--disable\nhooks",
+			} {
+				if !strings.Contains(all, "\n"+want+"\n") {
+					fmt.Fprintln(os.Stderr, "unknown option")
+					os.Exit(6)
+				}
+			}
+			// Nothing but the empty working folder may be readable.
+			files, err := os.ReadDir(".")
+			if err != nil || len(files) != 0 || args[1] != "exec" || args[len(args)-1] != "-" || os.WriteFile(arg("-o"), []byte(answer("fixture C")), 0600) != nil {
 				os.Exit(6)
 			}
 			fmt.Println(encode(Object{"type": "turn.completed", "model": arg("-m")}))

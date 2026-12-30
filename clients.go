@@ -21,6 +21,10 @@ import (
 const normalTimeout = 480 * time.Second
 const reviewTimeout = 900 * time.Second
 
+// The Mac apps bundle a Codex client outside the user's home. Tests move this
+// folder so that they can never start the real one.
+var applications = "/Applications"
+
 func executable(tool string) (string, error) {
 	name := tool
 	if tool == "antigravity" {
@@ -32,7 +36,7 @@ func executable(tool string) (string, error) {
 	var candidates []string
 	if tool == "codex" && runtime.GOOS == "darwin" {
 		for _, app := range []string{"Codex", "ChatGPT"} {
-			candidates = append(candidates, "/Applications/"+app+".app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+			candidates = append(candidates, filepath.Join(applications, app+".app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
 		}
 	}
 	candidates = append(candidates, filepath.Join(home(), ".local", "bin", name+suffix))
