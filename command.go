@@ -177,7 +177,7 @@ func decode(b []byte, target any) error {
 		return errors.New("expected one JSON value")
 	}
 	if err := d.Decode(target); err != nil {
-		return fmt.Errorf("invalid input: %w", err)
+		return fmt.Errorf("invalid input: %w", fieldShape(err))
 	}
 	return nil
 }

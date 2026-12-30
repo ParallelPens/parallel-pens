@@ -116,6 +116,9 @@ func cli(args []string) (any, error) {
 		return help, nil
 	}
 	action := args[0]
+	if len(args) == 2 && helpFlag(args[1]) && action != "setup" {
+		return commandHelp(action)
+	}
 	switch action {
 	case "-h", "--help", "help":
 		return help, nil
@@ -124,7 +127,7 @@ func cli(args []string) (any, error) {
 	case "verify":
 		return verifyFile(args[1:])
 	case "setup":
-		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+		if len(args) == 2 && helpFlag(args[1]) {
 			return "setup [--migrate]\nSelect hosts and optional services, then review changes. Type TRUST only to allow plans and reviews without extra prompts, in Full access chats or in Claude Code. Use --migrate for recognized Python installations. Use install for scripting.", nil
 		}
 		return setup(os.Stdin, os.Stderr, args[1:])
@@ -161,15 +164,29 @@ func cli(args []string) (any, error) {
 		}
 		return benchmarks(args[1], fam)
 	}
+	if _, err := commandHelp(action); err != nil {
+		return nil, err
+	}
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	host := fs.String("host", "", "host")
 	shortcut := fs.String("shortcut", "", "latest message")
 	file := fs.String("input-file", "", "private JSON file")
 	desktop := fs.Bool("desktop", false, "request interactive Mac approval")
 	summary := fs.Bool("summary", false, "summary only")
 	id := fs.String("run", "", "run id")
-	if err := fs.Parse(args[1:]); err != nil || len(fs.Args()) != 0 {
-		return nil, errors.New("invalid flags")
+	if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		return commandHelp(action)
+	} else if err != nil {
+		return nil, fmt.Errorf("invalid flags: %w. See %s --help", err, action)
+	} else if len(fs.Args()) != 0 {
+		return nil, fmt.Errorf("invalid flags: unexpected text after them. Quote a message as one argument. See %s --help", action)
+	}
+	read := func(target any) error {
+		if err := input(*file, target); err != nil {
+			return fmt.Errorf("%w. See %s --help", err, action)
+		}
+		return nil
 	}
 	decision := currentAccess()
 	authorize := func(title string, data any) error {
@@ -192,12 +209,16 @@ func cli(args []string) (any, error) {
 		return confirm(title + "\n" + string(b))
 	}
 	if action == "propose" {
-		return propose(*host, *shortcut)
+		c, err := propose(*host, *shortcut)
+		if errors.Is(err, errCommand) {
+			return nil, refusal(*host, *shortcut)
+		}
+		return c, err
 	}
 	if action == "parse" || action == "prepare" {
 		c, err := parse(*host, *shortcut)
 		if err != nil {
-			return nil, err
+			return nil, refusal(*host, *shortcut)
 		}
 		if action == "parse" {
 			return c, nil
@@ -209,7 +230,7 @@ func cli(args []string) (any, error) {
 			return nil, err
 		}
 		var in Input
-		if err = input(*file, &in); err != nil {
+		if err = read(&in); err != nil {
 			return nil, err
 		}
 		if in.Files != nil {
@@ -265,7 +286,7 @@ func cli(args []string) (any, error) {
 	}
 	var in Submission
 	if action != "prefetch" {
-		if err = input(*file, &in); err != nil {
+		if err = read(&in); err != nil {
 			return nil, err
 		}
 	}

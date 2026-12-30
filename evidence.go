@@ -261,8 +261,11 @@ func collectEvidence(c *Command, in Input) (string, map[string]string, error) {
 	if err := checks(in.Checks); err != nil {
 		return "", nil, err
 	}
-	if c.has("table") && !validRubric(in.Rubric) || !c.has("table") && in.Rubric != nil {
-		return "", nil, errors.New("table requires positive weights totaling 100")
+	if c.has("table") && !validRubric(in.Rubric) {
+		return "", nil, errors.New("a table requires positive weights totaling 100, for example " + rubricExample)
+	}
+	if !c.has("table") && in.Rubric != nil {
+		return "", nil, errors.New("a rubric needs table in the shortcut")
 	}
 	if len(in.Auto) > 0 && !c.has("auto") {
 		return "", nil, errors.New("auto choices require auto")

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,7 +101,7 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 		}
 		if r.Mode == "review" && r.has("table") {
 			if _, ok := weighted(r.Evidence.Rubric, input.Scores); !ok || !nonempty(input.HostPlan) {
-				return nil, errors.New("provide work scores and a separate remediation plan")
+				return nil, fmt.Errorf("provide a separate remediation plan as host_plan, and scores from 0 to 100 for exactly these criteria: %s", strings.Join(slices.Sorted(maps.Keys(r.Evidence.Rubric)), ", "))
 			}
 		}
 		if r.Draft != nil && encode(r.Draft) != encode(input) {

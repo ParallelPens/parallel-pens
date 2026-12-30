@@ -130,7 +130,7 @@ func prepareNativePlan(shortcut string, args map[string]string) (*Run, error) {
 			return nil, errors.New("remove sensitive text, links, identifiers, paths or code from the host plan before anonymous ranking")
 		}
 		if err := decode([]byte(args["rubric"]), &in.Rubric); err != nil {
-			return nil, errors.New("rubric must be a JSON object of criterion weights")
+			return nil, errors.New(`rubric must be a JSON object of criterion weights, for example {"safety":80,"speed":20}`)
 		}
 		for label := range in.Rubric {
 			if unsafePlanText(label) {
