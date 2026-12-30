@@ -238,6 +238,9 @@ func cli(args []string) (any, error) {
 		return Object{"closed": true}, finishRun(*id)
 	}
 	r, done, err := openRun(*id)
+	if action == "status" && errors.Is(err, errBusy) {
+		return progress(*id), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +252,11 @@ func cli(args []string) (any, error) {
 		return r.metrics()
 	case "status":
 		if r.Draft == nil {
-			return r.summary(), nil
+			out := r.summary()
+			if len(r.Stages) > 0 {
+				out["delivery"] = r.redacted()["delivery"]
+			}
+			return out, nil
 		}
 		return r.redacted(), nil
 	}

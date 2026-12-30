@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,8 +116,10 @@ func loadRun(id string) (*Run, func(), error) {
 	}
 	unlock, err := lock(filepath.Join(dir, "lock"))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, busy(id, err)
 	}
+	// Left behind only if an earlier sending command was interrupted.
+	_ = os.Remove(progressFile(id))
 	var r Run
 	if err = loadFile(filepath.Join(dir, "run.json"), &r); err != nil {
 		unlock()
@@ -134,3 +137,37 @@ func loadRun(id string) (*Run, func(), error) {
 }
 func (r *Run) save() error { return save(filepath.Join(runDir(r.ID), "run.json"), r) }
 func (r *Run) fresh() bool { age := now().Sub(r.Created); return age >= 0 && age < time.Hour }
+
+var errBusy = errors.New("run is busy")
+
+func progressFile(id string) string { return filepath.Join(runDir(id), "progress.json") }
+
+// A sending command holds the lock until every reviewer has answered. Give
+// other commands this separate copy without any text. Reading run.json without
+// the lock could make a save of paid answers fail on Windows.
+func (r *Run) publish(stage string, waiting []*Attempt) {
+	live := r.redacted()
+	live["stage"] = stage
+	for _, a := range waiting {
+		live["delivery"].(Object)[stage+"/"+a.Family].(Object)["status"] = "waiting"
+	}
+	_ = save(progressFile(r.ID), live)
+}
+
+// Describe a run that another command is using.
+func progress(id string) Object {
+	out := Object{}
+	if loadFile(progressFile(id), &out) != nil || out["delivery"] == nil {
+		out = Object{"note": "Another command is using this run. It may be waiting for your approval."}
+	} else {
+		out["note"] = "Reviewers are still answering. Wait for that command to end. Nothing needs to be sent again."
+	}
+	out["run"], out["busy"] = id, true
+	return out
+}
+func busy(id string, err error) error {
+	if !errors.Is(err, errBusy) {
+		return err
+	}
+	return fmt.Errorf("%w. %s This command sent nothing. Use status to follow the run", err, progress(id)["note"])
+}

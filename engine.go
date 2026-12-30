@@ -338,6 +338,9 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 	if err := r.save(); err != nil {
 		return err
 	}
+	waiting := slices.Clone(jobs)
+	r.publish(p.Stage, waiting)
+	defer os.Remove(progressFile(r.ID))
 	type completed struct {
 		index  int
 		answer Response
@@ -374,6 +377,8 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		}
 		// Every save writes the whole run, so a later success repairs an earlier failure.
 		saveErr = r.save()
+		waiting = slices.DeleteFunc(waiting, func(w *Attempt) bool { return w == a })
+		r.publish(p.Stage, waiting)
 	}
 	wg.Wait()
 	if saveErr != nil {
