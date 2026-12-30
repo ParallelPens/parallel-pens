@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1000" height="903" viewBox="0 0 1000 903" role="img" aria-labelledby="title desc">
+  <title id="title">Which ad should the gift shop keep?</title>
+  <desc id="desc">A real Parallel Pens discussion retold in plain English. Claude Code asks whether to count previews or sales. Codex and Gemini Neon explain why the ad with fewer previews could sell more. The combined plan compares ads on equal budgets and measures profit.</desc>
+  <style>
+    text { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 26px; fill: #142426; }
+    .name { font-size: 23px; font-weight: 700; }
+    .meta { font-size: 20px; font-weight: 500; fill: #566560; }
+    .host { fill: #fffdf9; }
+    .bold { font-weight: 700; }
+  </style>
+  <defs>
+    <g id="pen">
+      <circle r="28"/>
+      <g transform="rotate(42)">
+        <path d="M-7 10 -12 -1 0 -20 12 -1 7 10 Z M-8 13 H8 V17 H-8 Z" fill="white"/>
+        <path d="M0 -20V-3" fill="none" stroke="currentColor" stroke-width="2.5"/>
+        <circle cy="-2" r="3" fill="currentColor"/>
+      </g>
+    </g>
+  </defs>
+  <rect width="1000" height="903" rx="26" fill="#f9f5ed"/>
+  <text x="36" y="55" style="font-size:32px;font-weight:700">Which ad should the gift shop keep?</text>
+  <text x="963" y="54" text-anchor="end" class="meta">Plain-English recap · 25 Dec 2026</text>
+  <path d="M36 80 H964" stroke="#dbd8cd" stroke-width="2"/>
+
+  <g transform="translate(107 105)">
+    <use xlink:href="#pen" x="829" y="29" color="#c24a19" fill="#c24a19"/>
+    <path d="M22 0 H777 V14 L795 22 777 36 V123 Q777 145 755 145 H22 Q0 145 0 123 V22 Q0 0 22 0" fill="#123b39"/>
+    <text x="26" y="39" class="name" style="fill:#fffdf9">Claude Code</text>
+    <text x="190" y="39" class="meta" style="fill:#a3e5d9">Question to both reviewers</text>
+    <text class="host" x="26" y="81">Should we judge an ad by how many people try the</text>
+    <text class="host" x="26" y="117">photo preview, how many buy the gift, or both?</text>
+  </g>
+
+  <g transform="translate(116 272)">
+    <use xlink:href="#pen" x="-52" y="29" color="#008579" fill="#008579"/>
+    <path d="M0 0 H755 Q777 0 777 22 V159 Q777 181 755 181 H22 Q0 181 0 159 V36 L-18 22 0 14 Z" fill="#fff" stroke="#e3ddd3" stroke-width="1.5"/>
+    <text x="26" y="39" class="name" style="fill:#006c61">Codex</text>
+    <text x="26" y="81">A playful pet ad might attract people who enjoy</text>
+    <text x="26" y="117">making a preview, while a gift-oriented ad attracts</text>
+    <text x="26" y="153">people prepared to pay.</text>
+  </g>
+
+  <g transform="translate(116 475)">
+    <use xlink:href="#pen" x="-52" y="29" color="#2464d2" fill="#2464d2"/>
+    <path d="M0 0 H755 Q777 0 777 22 V159 Q777 181 755 181 H22 Q0 181 0 159 V36 L-18 22 0 14 Z" fill="#fff" stroke="#e3ddd3" stroke-width="1.5"/>
+    <text x="26" y="39" class="name" style="fill:#1958bf">Gemini Neon</text>
+    <text x="26" y="81">Imagine one ad gets <tspan class="bold">34 previews</tspan> and the other</text>
+    <text x="26" y="117">gets <tspan class="bold">27</tspan>. The ad with fewer previews could still</text>
+    <text x="26" y="153">sell more gifts.</text>
+  </g>
+
+  <g transform="translate(107 678)">
+    <use xlink:href="#pen" x="829" y="29" color="#c24a19" fill="#c24a19"/>
+    <path d="M22 0 H777 V14 L795 22 777 36 V159 Q777 181 755 181 H22 Q0 181 0 159 V22 Q0 0 22 0" fill="#d1eee6"/>
+    <text x="26" y="39" class="name" style="fill:#123b39">Claude Code</text>
+    <text x="190" y="39" class="meta" style="fill:#236258">Combined plan</text>
+    <text x="26" y="81">Give both ads the <tspan class="bold">same budget</tspan>. Count how many</text>
+    <text x="26" y="117">people add the gift to their cart and how many buy it.</text>
+    <text x="26" y="153">Then compare the <tspan class="bold">profit left</tspan> after paying for each ad.</text>
+  </g>
+</svg>

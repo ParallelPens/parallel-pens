@@ -67,6 +67,40 @@ With all three tools available, send `*review table` for the upload policy above
 
 In this example, Codex proposes retrying uploads without creating duplicates. The combined plan adds Antigravity’s checksum verification and Claude Code’s tests for interrupted uploads. The extra check adds complexity, but it keeps the local file safe if the uploaded copy is incomplete.
 
+## How `discuss` works
+
+Imagine a shop that lets you preview a gift with your pet’s photo on it. Would you pay more to promote the ad that gets the most people to try it?
+
+In a real Parallel Pens run, Codex suggested judging ads by sales. Gemini Neon suggested giving each ad the same budget and counting how many people tried the preview.
+
+With `discuss`, the host asks one follow-up when a disagreement could change the decision. Claude Code asked both reviewers the same question, and each answered independently.
+
+Here’s a plain-English recap. Gemini used hypothetical numbers to show how the shop could pick the wrong ad.
+
+![Claude Code asks whether to count previews or purchases. Codex points out that a funny pet ad can attract people who just want to play. Gemini Neon shows how the ad with 27 previews could outsell the one with 34. The combined plan compares equal budgets, shopping carts, orders and profit.](docs/brand/discuss.svg)
+
+<details>
+<summary>Read the original excerpts from 25 December 2026</summary>
+
+**Claude Code on the two proposals**
+> Codex would run several ads together and judge them on purchases. Antigravity would give each idea its own small budget and judge it on how many visitors start customising.
+
+**Claude Code asked both reviewers**
+> …which option, or which mix of the two, gives the shop the most profit per dollar of testing?
+
+**Codex**
+> A playful pet ad might attract people who enjoy making a preview, while a gift-oriented ad attracts people prepared to pay.
+
+**Gemini Neon** (via Antigravity)
+> …the preview tourist averages **34 starts** vs. the true winner’s **27 starts**—so judging on Cost per Start actively promotes the wrong ad.
+
+**Claude Code’s combined plan**
+> Judge on add-to-carts and orders together. An add-to-cart requires an uploaded photo, a viewed preview and an accepted price, so it is closer to a sale than a start.
+
+> Decide on contribution after advertising per dollar, once late orders have arrived.
+
+</details>
+
 ## Review from Codex
 
 After installing both optional services, restart Codex. Describe the change and send `*review max discuss` on its own or include the scope in the same request. Check the selected scope before approving any transfer. The Go service shows the recipients, evidence and possible charges. Look for two independent answers and check which models the clients confirmed.
