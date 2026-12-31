@@ -78,10 +78,16 @@ func doctor() Object {
 	} else if d.mode == accessBlocked && !trustsFullAccess() {
 		notes = append(notes, "Full access is display-only. Use setup to review the optional trust setting.")
 	}
+	notes = append(notes, keyWarnings(func(tool string) bool { return paths[tool] != "missing" })...)
 	state := "ready"
 	if !stateWritable() {
 		state = "blocked"
-		notes = append(notes, "This shell cannot save a run or reach the reviewers. "+sandboxHelp())
+		hint := sandboxHelp()
+		services, _ := status["services"].([]string)
+		if d.mode == prompted && status["status"] == "ok" && os.Getenv("CODEX_PERMISSION_PROFILE") != "" && slices.Contains(services, "plan") {
+			hint = "Use the native parallel_pens_plan service directly for *plan max discuss and *plan max discuss table. Other CLI commands may need separate permission."
+		}
+		notes = append(notes, "This shell cannot save a run or reach the reviewers. "+hint)
 	}
 	out := Object{
 		"version": version, "state": state, "git": git, "clients": paths, "login": "not checked offline",

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
@@ -24,7 +23,7 @@ func lock(p string) (func(), error) {
 	}
 	if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 		f.Close()
-		return nil, errors.New("run is busy")
+		return nil, errBusy
 	}
 	return func() { f.Close() }, nil
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"golang.org/x/sys/windows"
 	"io"
 	"os"
@@ -52,7 +51,7 @@ func lock(p string) (func(), error) {
 	}
 	if windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{}) != nil {
 		f.Close()
-		return nil, errors.New("run is busy")
+		return nil, errBusy
 	}
 	return func() { f.Close() }, nil
 }

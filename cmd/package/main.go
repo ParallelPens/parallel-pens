@@ -17,8 +17,11 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -43,6 +46,46 @@ func key(local bool) (ed25519.PrivateKey, error) {
 	return priv, nil
 }
 
+var documents = []string{"LICENSE", "README.md", "docs/go-guide.md", "docs/go-verification.md", "docs/START-HERE.txt"}
+
+const repository = "https://github.com/ParallelPens/parallel-pens/blob/main/"
+
+// A Markdown link, or an image in HTML. The target is the middle group.
+var link = regexp.MustCompile(`(\]\(|\b(?:src|srcset|href)=")([^)"\s]+)([)"])`)
+var absolute = regexp.MustCompile(`^(?:[a-z][a-z0-9+.-]*:|#)`)
+
+// The archive holds only a few documents. Point links to anything else at the
+// repository, and stop if a target does not exist there either.
+func repositoryLinks(file string, data []byte) ([]byte, error) {
+	var broken error
+	out := link.ReplaceAllFunc(data, func(match []byte) []byte {
+		m := link.FindSubmatch(match)
+		target, anchor, _ := strings.Cut(string(m[2]), "#")
+		if absolute.Match(m[2]) {
+			return match
+		}
+		// Archive and link paths use forward slashes on every platform.
+		target = path.Join(path.Dir(file), target)
+		if slices.Contains(documents, target) {
+			return match
+		}
+		if _, err := os.Stat(filepath.FromSlash(target)); err != nil || strings.HasPrefix(target, "..") {
+			broken = errors.Join(broken, fmt.Errorf("%s links to missing %s", file, target))
+			return match
+		}
+		url := repository + target
+		switch path.Ext(target) {
+		case ".png", ".webp", ".svg":
+			url += "?raw=true"
+		}
+		if anchor != "" {
+			url += "#" + anchor
+		}
+		return []byte(string(m[1]) + url + string(m[3]))
+	})
+	return out, broken
+}
+
 func bundle(name string, binary, sig []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
@@ -61,10 +104,15 @@ func bundle(name string, binary, sig []byte) ([]byte, error) {
 	if err := add(name+".sig", sig, 0644); err != nil {
 		return nil, err
 	}
-	for _, path := range []string{"LICENSE", "README.md", "docs/go-guide.md", "docs/go-verification.md", "docs/START-HERE.txt"} {
+	for _, path := range documents {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
+		}
+		if strings.HasSuffix(path, ".md") {
+			if data, err = repositoryLinks(path, data); err != nil {
+				return nil, err
+			}
 		}
 		if path == "docs/START-HERE.txt" {
 			path = "START-HERE.txt"

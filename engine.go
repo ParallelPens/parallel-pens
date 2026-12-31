@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,7 @@ type Attempt struct {
 	Started  time.Time         `json:"started"`
 	Duration float64           `json:"seconds,omitempty"`
 	Bytes    int               `json:"prompt_bytes,omitempty"`
+	Received int               `json:"received_bytes,omitempty"`
 }
 type Round struct {
 	Input    Submission
@@ -65,6 +67,9 @@ func prepare(c Command, in Input) (*Run, error) {
 	if err = decode([]byte(packet), &r.Evidence); err != nil {
 		return nil, err
 	}
+	if err = c.checkTable(packet, r.Evidence.Rubric); err != nil {
+		return nil, err
+	}
 	r.Guidance = guidance
 	r.FirstTask = r.firstTask()
 	if err = privateDir(dataPath("runs")); err != nil {
@@ -97,11 +102,16 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 		}
 		if r.Mode == "review" && r.has("table") {
 			if _, ok := weighted(r.Evidence.Rubric, input.Scores); !ok || !nonempty(input.HostPlan) {
-				return nil, errors.New("provide work scores and a separate remediation plan")
+				return nil, fmt.Errorf("provide a separate remediation plan as host_plan, and scores from 0 to 100 for exactly these criteria: %s", strings.Join(slices.Sorted(maps.Keys(r.Evidence.Rubric)), ", "))
 			}
 		}
 		if r.Draft != nil && encode(r.Draft) != encode(input) {
 			return nil, errors.New("host draft changed")
+		}
+		if r.Draft == nil && r.has("table") {
+			if err := r.checkHostPlan(input); err != nil {
+				return nil, err
+			}
 		}
 		frozen := input
 		r.Draft = &frozen
@@ -114,6 +124,9 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 		case "discuss":
 			if !r.has("discuss") || !nonempty(input.Claim) || r.Stages["rank"] != nil {
 				return nil, errors.New("discussion not requested or ranking started")
+			}
+			if screen(input.Claim) != nil {
+				return nil, errors.New("the claim contains a possible credential or binary data, nothing sent")
 			}
 		case "rank", "score":
 			if !r.has("table") {
@@ -129,6 +142,19 @@ func (r *Run) freeze(stage string, input Submission) (*Round, error) {
 				}
 				if !slices.Contains(leaders, input.Base) || !nonempty(input.Combined) {
 					return nil, errors.New("use a winning original and supply the combined plan")
+				}
+			}
+			// Check before freezing, so that a refused combined plan can be corrected.
+			if r.Stages[stage] == nil {
+				_, plans := r.plans(false)
+				if stage == "score" {
+					plans["combined"] = input.Combined
+				}
+				if err := r.checkPlans(plans); err != nil {
+					if stage == "score" {
+						err = fmt.Errorf("%w. The combined plan is not frozen yet, so you can still change it", err)
+					}
+					return nil, err
 				}
 			}
 		}
@@ -314,6 +340,9 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 	if err := r.save(); err != nil {
 		return err
 	}
+	waiting := slices.Clone(jobs)
+	r.publish(p.Stage, waiting)
+	defer os.Remove(progressFile(r.ID))
 	type completed struct {
 		index  int
 		answer Response
@@ -336,6 +365,11 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		a.Duration = now().Sub(a.Started).Seconds()
 		if done.err != nil {
 			a.Error = done.err.Error()
+			var late *timeoutError
+			if errors.As(done.err, &late) {
+				a.Received = late.received
+				a.Error = fmt.Sprintf("%s %s %s in the %s stage: %v. The prompt was %d bytes. It may have been billed and is not repeated", a.Tool, a.Family, a.Effort, p.Stage, late, a.Bytes)
+			}
 			if errors.Is(done.err, errNotSent) {
 				a.Status, a.Started, a.Duration, a.Bytes = "unsent", time.Time{}, 0, 0
 			}
@@ -350,6 +384,11 @@ func (engine Runner) dispatch(r *Run, p Preview, approved string) error {
 		}
 		// Every save writes the whole run, so a later success repairs an earlier failure.
 		saveErr = r.save()
+		if a.Status != "unsent" {
+			r.logCall(p.Stage, a, done.err)
+		}
+		waiting = slices.DeleteFunc(waiting, func(w *Attempt) bool { return w == a })
+		r.publish(p.Stage, waiting)
 	}
 	wg.Wait()
 	if saveErr != nil {
@@ -449,6 +488,15 @@ func (r *Run) redacted() Object {
 		if s := r.Stages[stage]; s != nil {
 			for _, a := range s.Attempts {
 				row := Object{"status": a.Status, "model": a.Model, "started": a.Started}
+				if a.Duration > 0 {
+					row["seconds"] = a.Duration
+				}
+				if a.Bytes > 0 {
+					row["prompt_bytes"] = a.Bytes
+				}
+				if a.Received > 0 {
+					row["received_bytes"] = a.Received
+				}
 				if a.Error != "" {
 					row["error"] = a.Error
 				}

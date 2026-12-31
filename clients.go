@@ -21,6 +21,10 @@ import (
 const normalTimeout = 480 * time.Second
 const reviewTimeout = 900 * time.Second
 
+// The Mac apps bundle a Codex client outside the user's home. Tests move this
+// folder so that they can never start the real one.
+var applications = "/Applications"
+
 func executable(tool string) (string, error) {
 	name := tool
 	if tool == "antigravity" {
@@ -32,7 +36,7 @@ func executable(tool string) (string, error) {
 	var candidates []string
 	if tool == "codex" && runtime.GOOS == "darwin" {
 		for _, app := range []string{"Codex", "ChatGPT"} {
-			candidates = append(candidates, "/Applications/"+app+".app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+			candidates = append(candidates, filepath.Join(applications, app+".app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
 		}
 	}
 	candidates = append(candidates, filepath.Join(home(), ".local", "bin", name+suffix))
@@ -104,6 +108,20 @@ func failureReason(stderr, stdout string) string {
 	}
 	return ""
 }
+
+// Say how much arrived, so that a stalled client differs from a slow one.
+type timeoutError struct {
+	limit    time.Duration
+	received int
+}
+
+func (e *timeoutError) Error() string {
+	if e.received == 0 {
+		return fmt.Sprintf("client timed out after %s without any output", e.limit)
+	}
+	return fmt.Sprintf("client timed out after %s with %d bytes of output but no finished answer", e.limit, e.received)
+}
+
 func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 
 func clientRun(dir, path, input string, timeout time.Duration, args ...string) (string, error) {
@@ -130,7 +148,7 @@ func clientRun(dir, path, input string, timeout time.Duration, args ...string) (
 		return "", errNotSent
 	}
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("client timed out after %s", timeout)
+		return "", &timeoutError{timeout, output.Len()}
 	}
 	if output.full {
 		return "", errors.New("client output too large")

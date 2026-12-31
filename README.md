@@ -67,11 +67,47 @@ With all three tools available, send `*review table` for the upload policy above
 
 In this example, Codex proposes retrying uploads without creating duplicates. The combined plan adds Antigravity’s checksum verification and Claude Code’s tests for interrupted uploads. The extra check adds complexity, but it keeps the local file safe if the uploaded copy is incomplete.
 
+## How `discuss` works
+
+Imagine a shop that lets you preview a gift with your pet’s photo on it. Would you pay more to promote the ad that gets the most people to try it?
+
+In a real Parallel Pens run, Codex suggested judging ads by sales. Gemini Neon suggested giving each ad the same budget and counting how many people tried the preview.
+
+With `discuss`, the host asks one follow-up when a disagreement could change the decision. Claude Code asked both reviewers the same question, and each answered independently.
+
+Here’s a plain-English recap. Gemini used hypothetical numbers to show how the shop could pick the wrong ad.
+
+![Claude Code asks whether to count previews or purchases. Codex points out that a funny pet ad can attract people who just want to play. Gemini Neon shows how the ad with 27 previews could outsell the one with 34. The combined plan compares equal budgets, shopping carts, orders and profit.](docs/brand/discuss.svg)
+
+<details>
+<summary>Read the original excerpts from 25 December 2026</summary>
+
+**Claude Code on the two proposals**
+> Codex would run several ads together and judge them on purchases. Antigravity would give each idea its own small budget and judge it on how many visitors start customising.
+
+**Claude Code asked both reviewers**
+> …which option, or which mix of the two, gives the shop the most profit per dollar of testing?
+
+**Codex**
+> A playful pet ad might attract people who enjoy making a preview, while a gift-oriented ad attracts people prepared to pay.
+
+**Gemini Neon** (via Antigravity)
+> …the preview tourist averages **34 starts** vs. the true winner’s **27 starts**—so judging on Cost per Start actively promotes the wrong ad.
+
+**Claude Code’s combined plan**
+> Judge on add-to-carts and orders together. An add-to-cart requires an uploaded photo, a viewed preview and an accepted price, so it is closer to a sale than a start.
+
+> Decide on contribution after advertising per dollar, once late orders have arrived.
+
+</details>
+
 ## Review from Codex
 
 After installing both optional services, restart Codex. Describe the change and send `*review max discuss` on its own or include the scope in the same request. Check the selected scope before approving any transfer. The Go service shows the recipients, evidence and possible charges. Look for two independent answers and check which models the clients confirmed.
 
-In prompted mode the native Codex services handle the exact max discussion shortcuts. Other commands use the executable directly. With a restricted agent on macOS, `--desktop` shows an approval window for a file selection or transfer. A user-operated terminal supports the same workflow.
+In prompted mode, Codex handles approvals for `*plan max discuss`, `*plan max discuss table` and `*review max discuss` through the configured services. You can keep a protected profile. For a plan table, approve each transfer separately in Codex. The first round shares the brief and rubric. Only the blind ballots include your assistant’s draft.
+
+Other commands use the executable directly. On macOS, `--desktop` requires a visible screen. You can also approve CLI transfers in your own terminal.
 
 ### Claude Code without approvals
 
@@ -147,7 +183,7 @@ When the host supports background work, it can start the selected reviewers whil
 
 The shared skill uses `prepare --summary` to return the scope, check summaries and evidence hash. The host can still retrieve the full snapshot with `material --run RUN`. Git reads are batched. For text-based reviews the runner places unified diff hunks between unchanged source sections when the result is smaller and the current lines match. It keeps the original snapshot, privacy checks and size limit.
 
-Before cleanup, `metrics --run RUN` returns elapsed seconds and a row per external attempt with the tool, model family, effort, prompt bytes and available CLI usage. Cache counts are included in input, reasoning in output. Missing fields are unknown. Cached replies add no model calls. A stage can overlap other work, so adding its duration to each model’s time double counts. The host chat and its billing are outside this runner. `finish` deletes this run’s metrics along with the drafts.
+Before cleanup, `metrics --run RUN` returns elapsed seconds and a row per external attempt with the tool, model family, effort, prompt bytes and available CLI usage. Cache counts are included in input, reasoning in output. Missing fields are unknown. Cached replies add no model calls. A stage can overlap other work, so adding its duration to each model’s time double counts. The host chat and its billing are outside this runner. `finish` deletes this run's metrics along with the drafts. One line per external attempt stays on this machine in `~/.parallel-pens/calls.jsonl`, so you can compare slow or failing reviewers later. It holds the start time, command, stage, reviewer, model, result, duration, sizes and token counts. It holds no prompts, answers, file names or run IDs. You can delete the file at any time.
 
 ## What goes to the reviewers
 

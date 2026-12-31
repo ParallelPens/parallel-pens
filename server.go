@@ -17,9 +17,10 @@ import (
 )
 
 type pending struct {
-	ID, Action string
-	Preview    Preview
-	Expires    time.Time
+	ID, Shortcut string
+	Completed    string
+	Preview      Preview
+	Expires      time.Time
 }
 type server struct {
 	mode   string
@@ -37,6 +38,9 @@ func specs(mode string) map[string]map[string]int {
 	}
 	if mode == "plan" {
 		tools["prepare_plan"] = map[string]int{"brief": 8000, "host_draft": 16000}
+		tools["prepare_plan_table"] = map[string]int{"brief": 8000, "host_draft": 16000, "rubric": 2000}
+		tools["prepare_rank"] = map[string]int{"ticket": 48}
+		tools["prepare_score"] = map[string]int{"ticket": 48, "base": 48, "combined": 16000}
 	} else {
 		tools["prepare_review"] = map[string]int{"run_id": 48, "packet_sha256": 64, "packet_bytes": 6, "host_draft": 16000}
 	}
@@ -55,10 +59,16 @@ func toolList(mode string) []Object {
 		}
 		slices.Sort(required)
 		desc := "Prepare a local " + mode + " preview for Claude Fable and Antigravity Neon at xhigh. Keep drafts local."
-		if name == "send_once" {
+		switch name {
+		case "prepare_plan_table":
+			desc = "Preview *plan max discuss table for Fable and Neon at xhigh. Supply rubric as a JSON object encoded as text with positive weights totaling 100. The sanitized host draft stays local until anonymous ballots."
+		case "prepare_rank":
+			desc = "Preview blind ranking of the original plans, including the host draft, after first replies and any discussion."
+		case "prepare_score":
+			desc = "Preview final scoring of the originals and combined plan. Use one of the ranking leaders as base."
+		case "send_once":
 			desc = "Send the inspected preview once to the listed recipients under the current authorization policy. Usage may be billed."
-		}
-		if name == "finish" {
+		case "finish":
 			desc = "Close this local session without dispatch."
 		}
 		tools = append(tools, Object{"name": name, "description": desc, "inputSchema": Object{"type": "object", "additionalProperties": false, "properties": props, "required": required}})
@@ -81,12 +91,56 @@ func (p pending) lapsed() bool { return !now().Before(p.Preview.Expires) }
 // Report whether an earlier preview of this run can still be approved.
 func (s *server) open(id string) bool {
 	for _, p := range s.active {
-		if p.ID == id && p.Action == "first" && !p.lapsed() {
+		if p.ID == id && p.Preview.Stage == "first" && !p.lapsed() {
 			return true
 		}
 	}
 	return false
 }
+
+// Only a lapsed preview can be replaced, and only for the same frozen round.
+func (p pending) canPrepare(stage string) bool {
+	if p.Preview.Stage != "" {
+		return p.Preview.Stage == stage && p.lapsed()
+	}
+	switch stage {
+	case "discuss":
+		return p.Completed == "first"
+	case "rank":
+		return p.Shortcut == "*plan max discuss table" && (p.Completed == "first" || p.Completed == "discuss")
+	case "score":
+		return p.Completed == "rank"
+	}
+	return false
+}
+
+func unsafePlanText(value string) bool {
+	return sensitive(value) || textUnsafe.MatchString(value)
+}
+
+func prepareNativePlan(shortcut string, args map[string]string) (*Run, error) {
+	c, err := parse("codex", shortcut)
+	if err != nil {
+		return nil, err
+	}
+	in := Input{Brief: args["brief"]}
+	if c.has("table") {
+		// Unlike a plain discussion, both ballots send the host draft to peers.
+		if unsafePlanText(args["host_draft"]) {
+			return nil, errors.New("remove sensitive text, links, identifiers, paths or code from the host plan before anonymous ranking")
+		}
+		if err := decode([]byte(args["rubric"]), &in.Rubric); err != nil {
+			return nil, errors.New(`rubric must be a JSON object of criterion weights, for example {"safety":80,"speed":20}`)
+		}
+		for label := range in.Rubric {
+			if unsafePlanText(label) {
+				return nil, errors.New("use sanitized criterion names")
+			}
+		}
+	}
+	return prepare(c, in)
+}
+
 func (r *Run) unsentOnly() bool {
 	first := r.Stages["first"]
 	return len(r.Stages) == 1 && first != nil && !slices.ContainsFunc(first.Attempts, func(a *Attempt) bool { return a.Status != "unsent" })
@@ -106,8 +160,8 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 			return nil, errors.New("invalid text field")
 		}
 	}
-	for _, k := range []string{"brief", "claim"} {
-		if sensitive(args[k]) || textUnsafe.MatchString(args[k]) {
+	for _, k := range []string{"brief", "claim", "combined"} {
+		if unsafePlanText(args[k]) {
 			return nil, errors.New("remove sensitive text, links, identifiers, paths or code")
 		}
 	}
@@ -118,20 +172,25 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 	if displayOnly() {
 		return nil, errBlocked
 	}
-	var id, action string
+	var action string
 	var input Submission
 	p, exists := s.active[ticket]
 	if ticket != "" {
 		if !exists {
 			return nil, errors.New("missing or expired ticket")
 		}
-		id = p.ID
-		if name == "prepare_discussion" {
-			if p.Action != "first-complete" && (p.Action != "discuss" || !p.lapsed()) {
-				return nil, errors.New("one discussion only")
-			}
+		switch name {
+		case "prepare_discussion":
 			action = "discuss"
 			input.Claim = args["claim"]
+		case "prepare_rank":
+			action = "rank"
+		case "prepare_score":
+			action = "score"
+			input.Base, input.Combined = args["base"], args["combined"]
+		}
+		if action != "" && !p.canPrepare(action) {
+			return nil, errors.New("stage out of order or already prepared")
 		}
 	} else {
 		if len(s.active) >= 16 {
@@ -140,29 +199,32 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		ticket = token()
 		action = "first"
 		input.HostDraft = args["host_draft"]
+		p.Shortcut = "*" + s.mode + " max discuss"
+		if name == "prepare_plan_table" {
+			p.Shortcut += " table"
+		}
 		if s.mode == "plan" {
-			c, _ := parse("codex", "*plan max discuss")
-			r, err := prepare(c, Input{Brief: args["brief"]})
+			r, err := prepareNativePlan(p.Shortcut, args)
 			if err != nil {
 				return nil, err
 			}
-			id = r.ID
-			s.active[ticket] = pending{ID: id, Action: "preparing", Expires: now().Add(5 * time.Minute)}
+			p.ID = r.ID
 			defer func() {
-				if s.active[ticket].Action == "preparing" {
-					s.close(ticket)
+				if _, prepared := s.active[ticket]; !prepared {
+					finishRun(r.ID)
 				}
 			}()
 		} else {
-			id = args["run_id"]
+			p.ID = args["run_id"]
 		}
 	}
-	if name == "send_once" && (p.Action == "first" || p.Action == "discuss") && p.lapsed() && args["approval_sha256"] == p.Preview.Digest {
+	id := p.ID
+	if name == "send_once" && p.Preview.Stage != "" && p.lapsed() && args["approval_sha256"] == p.Preview.Digest {
 		// A late approval is not a refusal. A new preview needs its own approval.
-		if p.Action == "discuss" {
-			s.active[ticket] = pending{ID: id, Action: "first-complete", Expires: p.Expires}
-		} else if err := s.close(ticket); err != nil {
-			return nil, err
+		if p.Preview.Stage == "first" {
+			if err := s.close(ticket); err != nil {
+				return nil, err
+			}
 		}
 		return nil, errors.New("this preview expired before approval, nothing was sent. Use the same prepare tool with the same text for a new preview")
 	}
@@ -174,34 +236,11 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 	if err = r.checkAccess(); err != nil {
 		return nil, err
 	}
-	if r.Host != "codex" || r.Mode != s.mode || r.Shortcut != "*"+s.mode+" max discuss" || !r.fresh() {
+	if r.Host != "codex" || r.Mode != s.mode || r.Shortcut != p.Shortcut || !r.fresh() {
 		return nil, errors.New("requires a fresh matching Codex run")
 	}
 	if name == "send_once" {
-		if p.Action != "first" && p.Action != "discuss" {
-			return nil, errors.New("no pending preview")
-		}
-		// Consume even on rejection. Never reuse permission for a different transfer.
-		s.active[ticket] = pending{ID: id, Action: "closed", Expires: p.Expires}
-		sent := s.engine.dispatch(r, p.Preview, args["approval_sha256"])
-		if sent != nil && !errors.Is(sent, errUnsaved) {
-			if args["approval_sha256"] != p.Preview.Digest {
-				sent = errors.Join(sent, r.block(p.Preview))
-			}
-			return nil, sent
-		}
-		if p.Action == "first" {
-			s.active[ticket] = pending{ID: id, Action: "first-complete", Expires: p.Expires}
-		}
-		result, err := r.result(p.Action)
-		if err != nil {
-			return nil, err
-		}
-		out := Object{"ticket": ticket, "result": result}
-		if sent != nil {
-			out["warning"] = sent.Error()
-		}
-		return out, nil
+		return s.sendOnce(ticket, p, r, args["approval_sha256"])
 	}
 	if action == "first" {
 		if (len(r.Stages) != 0 || r.Draft != nil) && (s.open(id) || !r.unsentOnly()) {
@@ -213,7 +252,7 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 		if err = checks(r.Evidence.Checks); err != nil {
 			return nil, err
 		}
-		expected, _ := parse("codex", "*"+s.mode+" max discuss")
+		expected, _ := parse("codex", p.Shortcut)
 		r.Command = expected
 		if r.Guidance != guidance || r.FirstTask != r.firstTask() {
 			return nil, errors.New("snapshot instructions differ from this server")
@@ -227,9 +266,41 @@ func (s *server) call(name string, args map[string]string) (any, error) {
 	if len(preview.Calls) == 0 {
 		return nil, errors.New("no unsent recipients available, check client prerequisites")
 	}
-	s.active[ticket] = pending{id, action, preview, now().Add(30 * time.Minute)}
-	return Object{"ticket": ticket, "preview": preview}, nil
+	p.Preview, p.Expires = preview, now().Add(30*time.Minute)
+	s.active[ticket] = p
+	out := Object{"ticket": ticket, "preview": preview}
+	if notes := r.keyWarnings(); notes != nil {
+		out["warnings"] = notes
+	}
+	return out, nil
 }
+func (s *server) sendOnce(ticket string, p pending, r *Run, approved string) (any, error) {
+	if p.Preview.Stage == "" {
+		return nil, errors.New("no pending preview")
+	}
+	// Consume even on rejection. Never reuse permission for a different transfer.
+	s.active[ticket] = pending{ID: r.ID, Shortcut: p.Shortcut, Expires: p.Expires}
+	sent := s.engine.dispatch(r, p.Preview, approved)
+	if sent != nil && !errors.Is(sent, errUnsaved) {
+		if approved != p.Preview.Digest {
+			sent = errors.Join(sent, r.block(p.Preview))
+		}
+		return nil, sent
+	}
+	result, err := r.result(p.Preview.Stage)
+	if sent == nil && err == nil {
+		s.active[ticket] = pending{ID: r.ID, Shortcut: p.Shortcut, Completed: p.Preview.Stage, Expires: now().Add(30 * time.Minute)}
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := Object{"ticket": ticket, "result": result}
+	if sent != nil {
+		out["warning"] = sent.Error()
+	}
+	return out, nil
+}
+
 func serve(mode string, in io.Reader, out io.Writer) error {
 	if mode != "plan" && mode != "review" {
 		return errors.New("choose plan or review")
@@ -406,8 +477,13 @@ func (s *server) run(in io.Reader, out io.Writer) error {
 }
 func handshake(path, mode string) error {
 	data, err := clientRun(filepath.Dir(path), path, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n", 10*time.Second, "serve", mode)
-	if err != nil || !strings.Contains(data, "prepare_"+mode) || !strings.Contains(data, "send_once") {
+	if err != nil {
 		return errors.New("offline server handshake failed")
+	}
+	for name := range specs(mode) {
+		if !strings.Contains(data, `"name":"`+name+`"`) {
+			return fmt.Errorf("offline server handshake missing %s", name)
+		}
 	}
 	return nil
 }
